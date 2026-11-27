@@ -4,25 +4,20 @@ window.LiverySets = function (T, renderer, changed) {
     if (rectShadowPatched) return;
     rectShadowPatched = true;
     const c = T.ShaderChunk.lights_fragment_begin;
-    const from = '\t\trectAreaLight = rectAreaLights[ i ];\n\t\tRE_Direct_RectArea( rectAreaLight, geometry, material, reflectedLight );\n';
-    if (!c.includes(from)) return;
-    T.ShaderChunk.shadowmap_pars_fragment += '\n#ifdef USE_SHADOWMAP\n'
-      + 'float rectShadowCmp( sampler2D m, vec2 uv, float z ) { return step( z, unpackRGBAToDepth( textureLod( m, uv, 0.0 ) ) ); }\n'
-      + 'float rectShadowTap( sampler2D m, vec2 size, vec2 uv, float z ) {\n'
-      + '\tvec2 p = uv * size - 0.5, b = floor( p ), f = p - b, t = 1.0 / size; vec2 c = ( b + 0.5 ) * t;\n'
-      + '\treturn mix( mix( rectShadowCmp( m, c, z ), rectShadowCmp( m, c + vec2( t.x, 0.0 ), z ), f.x ), mix( rectShadowCmp( m, c + vec2( 0.0, t.y ), z ), rectShadowCmp( m, c + t, z ), f.x ), f.y );\n'
-      + '}\n'
-      + 'float rectShadow( sampler2D m, vec2 size, float bias, float radius, vec4 coord ) {\n'
+    const call = c.match(/\t*RE_Direct_RectArea\( rectAreaLight,[^\n]*\n/);
+    if (!call) return;
+    T.ShaderChunk.shadowmap_pars_fragment += '\n#if defined( USE_SHADOWMAP ) && NUM_SPOT_LIGHT_SHADOWS > 0 && defined( SHADOWMAP_TYPE_PCF )\n'
+      + 'float rectShadow( sampler2DShadow m, vec2 size, float bias, float radius, vec4 coord ) {\n'
       + '\tcoord.xyz /= coord.w; coord.z += bias;\n'
       + '\tif ( coord.x < 0.0 || coord.x > 1.0 || coord.y < 0.0 || coord.y > 1.0 || coord.z > 1.0 ) return 1.0;\n'
       + '\tvec2 r = radius / size; float s = 0.0;\n'
-      + '\tfor ( int i = 0; i < 4; i++ ) for ( int j = 0; j < 4; j++ ) s += rectShadowTap( m, size, coord.xy + ( vec2( float( i ), float( j ) ) / 1.5 - 1.0 ) * r, coord.z );\n'
+      + '\tfor ( int i = 0; i < 4; i++ ) for ( int j = 0; j < 4; j++ ) s += textureLod( m, vec3( coord.xy + ( vec2( float( i ), float( j ) ) / 1.5 - 1.0 ) * r, coord.z ), 0.0 );\n'
       + '\treturn s / 16.0;\n'
       + '}\n#endif\n';
-    T.ShaderChunk.lights_fragment_begin = c.replace(from, '\t\trectAreaLight = rectAreaLights[ i ];\n\t\t{ vec3 rdD = reflectedLight.directDiffuse; vec3 rdS = reflectedLight.directSpecular;\n'
-      + '\t\tRE_Direct_RectArea( rectAreaLight, geometry, material, reflectedLight );\n'
-      + '\t\t#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_SPOT_LIGHT_SHADOWS )\n'
-      + '\t\tfloat rsh = receiveShadow && rectAreaLight.color.r + rectAreaLight.color.g + rectAreaLight.color.b > 0.0 ? rectShadow( spotShadowMap[ i ], spotLightShadows[ i ].shadowMapSize, spotLightShadows[ i ].shadowBias, spotLightShadows[ i ].shadowRadius, vSpotShadowCoord[ i ] ) : 1.0;\n'
+    T.ShaderChunk.lights_fragment_begin = c.replace(call[0], '\t\t{ vec3 rdD = reflectedLight.directDiffuse; vec3 rdS = reflectedLight.directSpecular;\n'
+      + call[0]
+      + '\t\t#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_SPOT_LIGHT_SHADOWS ) && defined( SHADOWMAP_TYPE_PCF )\n'
+      + '\t\tfloat rsh = receiveShadow && rectAreaLight.color.r + rectAreaLight.color.g + rectAreaLight.color.b > 0.0 ? rectShadow( spotShadowMap[ i ], spotLightShadows[ i ].shadowMapSize, spotLightShadows[ i ].shadowBias, spotLightShadows[ i ].shadowRadius, vSpotLightCoord[ i ] ) : 1.0;\n'
       + '\t\treflectedLight.directDiffuse = rdD + ( reflectedLight.directDiffuse - rdD ) * rsh;\n'
       + '\t\treflectedLight.directSpecular = rdS + ( reflectedLight.directSpecular - rdS ) * rsh;\n'
       + '\t\t#elif defined( FLOOR_VIS )\n'
@@ -30,10 +25,6 @@ window.LiverySets = function (T, renderer, changed) {
       + '\t\treflectedLight.directSpecular = rdS + ( reflectedLight.directSpecular - rdS ) * floorVis;\n'
       + '\t\t#endif\n\t\t}\n');
   }
-
-  const SHOWROOM_MOODS = {
-    accurate: { name: 'Accurate', color: '#ffffff', level: 1, night: false, film: 0 }
-  };
 
   function lightPanels(root) {
     root.updateMatrixWorld(true);
@@ -103,15 +94,28 @@ window.LiverySets = function (T, renderer, changed) {
         .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\niblIrradiance = vec3( 0.0 );')
         .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse = vec3( 0.0 );\nreflectedLight.directSpecular = vec3( 0.0 );');
     };
-    const baked = [], made = new Map();
-    let floorMesh = null, floorMat = null, panelMap = null;
+    const bakedLight = sh => {
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\niblIrradiance = vec3( 0.0 );')
+        .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse = vec3( 0.0 );');
+    };
+    const baked = [], made = new Map(), live = [];
+    let floorMesh = null, floorMat = null, panelMap = null, floorAlbedo = null;
     const emitters = [];
+    const ptCell = new T.MeshStandardMaterial({ color: 0x000000, roughness: 1, emissive: 0xffffff, emissiveIntensity: meta.glow });
+    const ptGlass = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, transparent: true, opacity: 0.06 });
+    const ptMade = new Map();
     const cellMat = new T.MeshBasicMaterial({ color: new T.Color(meta.glow, meta.glow, meta.glow), toneMapped: true });
     const glassMat = new T.MeshBasicMaterial({ color: new T.Color(1, 1, 1), transparent: true, opacity: 0.06, depthWrite: false });
     room.traverse(o => {
       if (!o.isMesh) return;
       const src = o.material, name = (src && src.name) || '';
-      if (o.geometry.attributes.uv && !o.geometry.attributes.uv2) o.geometry.setAttribute('uv2', o.geometry.attributes.uv);
+      if (name.startsWith('showroom-floor-albedo')) {
+        floorAlbedo = src.map;
+        o.visible = false;
+        o.userData.ptSkip = true;
+        return;
+      }
       if (name.startsWith('showroom-floor')) {
         panelMap = panelMap || src.emissiveMap || null;
         floorMat = floorMat || new T.MeshStandardMaterial({ dithering: true, roughness: meta.floorRough * 0.5, metalness: 0, lightMap: src.map, envMapIntensity: 1 });
@@ -119,7 +123,7 @@ window.LiverySets = function (T, renderer, changed) {
         floorMat.onBeforeCompile = sh => {
           unlit(sh);
           const split = panelMap
-            ? '{\nvec3 pd = lightMapTexelToLinear( texture2D( panelMap, vUv2 ) ).rgb * lightMapIntensity;\n#ifndef PHYSICALLY_CORRECT_LIGHTS\npd *= PI;\n#endif\npd = min( pd, irradiance );\nirradiance = ( irradiance - pd ) * floorVis + pd * panelVis;\n}'
+            ? '{\nvec3 pd = texture2D( panelMap, vLightMapUv ).rgb * lightMapIntensity * PI;\npd = min( pd, irradiance );\nirradiance = ( irradiance - pd ) * floorVis + pd * panelVis;\n}'
             : 'irradiance *= floorVis * floorVis * floorVis;';
           if (panelMap) {
             sh.uniforms.panelMap = { value: panelMap };
@@ -134,10 +138,23 @@ window.LiverySets = function (T, renderer, changed) {
         floorMesh = o;
       } else if (name.startsWith('showroom-light')) {
         o.material = cellMat;
+        o.userData.pt = ptCell;
         o.userData.glow = true;
         emitters.push(o);
       } else if (name.startsWith('showroom-glass')) {
         o.material = glassMat;
+        o.userData.pt = ptGlass;
+      } else if (name.startsWith('showroom-room')) {
+        if (!made.has(src)) {
+          const m = new T.MeshStandardMaterial({ dithering: true, map: src.map, color: src.color.clone(), roughness: src.roughness, metalness: src.metalness, lightMap: src.emissiveMap, envMapIntensity: 1 });
+          m.userData.base = src.color.clone();
+          m.onBeforeCompile = bakedLight;
+          m.customProgramCacheKey = () => 'showroomRoom';
+          made.set(src, m); live.push(m);
+          ptMade.set(src, new T.MeshStandardMaterial({ map: src.map, color: src.color.clone(), roughness: src.roughness, metalness: src.metalness }));
+        }
+        o.material = made.get(src);
+        o.userData.pt = ptMade.get(src);
       } else {
         if (!made.has(src)) { const m = new T.MeshBasicMaterial({ dithering: true, lightMap: src.map }); made.set(src, m); baked.push(m); }
         o.material = made.get(src);
@@ -145,6 +162,7 @@ window.LiverySets = function (T, renderer, changed) {
       if (src && src !== o.material) src.dispose();
     });
     if (!floorMesh) return null;
+    floorMesh.userData.pt = new T.MeshStandardMaterial({ map: floorAlbedo, color: floorAlbedo ? 0xffffff : 0x808080, roughness: meta.floorRough, metalness: 0 });
     function quadGeo(q) {
       const u = new T.Vector3().fromArray(q.u), v = new T.Vector3().fromArray(q.v), n = u.clone().cross(v).normalize(), o = local(q.o).addScaledVector(n, 0.012), pos = [], nor = [];
       for (const p of [o, o.clone().add(u), o.clone().add(u).add(v), o.clone().add(v)]) { pos.push(p.x, p.y, p.z); nor.push(n.x, n.y, n.z); }
@@ -163,16 +181,25 @@ window.LiverySets = function (T, renderer, changed) {
       mat.customProgramCacheKey = () => 'showroomMirror';
       mirrorMats.push(mat);
       const mesh = new T.Mesh(geo, mat);
+      mesh.userData.pt = new T.MeshStandardMaterial({ color: new T.Color(0.8, 0.8, 0.8), metalness: 1, roughness: 0 });
       turn.add(mesh);
       mirrors.push({ mesh, mat, normal: n.clone().applyAxisAngle(up, turnBy).toArray(), point: o.clone().applyAxisAngle(up, turnBy).toArray(), blur: 0, clip: true });
     }
     mirrors.push({ mesh: floorMesh, mat: floorMat, normal: [0, 1, 0], point: [0, 0, 0], blur: 1.2 });
-    const rects = [], shares = [], panelRects = [];
+    const rects = [], shares = [], panelRects = [], roomRects = [];
     const carAt = new T.Vector3(0, 0.4, 0), carReach = 2.8;
     for (const p of panels) {
       const c = p.c.clone().sub(spot).applyAxisAngle(up, turnBy), w = p.size.x, d = p.size.z;
       const share = p.area > 0 ? Math.min(1, p.area / (w * d)) : 1;
       panelRects.push({ c: c.toArray(), u: new T.Vector3(w / 2, 0, 0).applyAxisAngle(up, turnBy).toArray(), v: new T.Vector3(0, 0, d / 2).applyAxisAngle(up, turnBy).toArray(), k: p.area || w * d });
+      if (live.length) {
+        const r = new T.RectAreaLight(0xffffff, 1, w, d);
+        r.position.set(c.x, c.y - 0.01, c.z);
+        r.lookAt(c.x, 0, c.z);
+        r.rotateOnWorldAxis(up, turnBy);
+        r.userData.share = share;
+        g.add(r); roomRects.push(r);
+      }
       const split = p === main ? 2 : 1;
       for (let i = 0; i < split; i++) for (let j = 0; j < split; j++) {
         const sc = p.c.clone().add(new T.Vector3((i + 0.5) / split * w - w / 2, 0, (j + 0.5) / split * d - d / 2)).sub(spot).applyAxisAngle(up, turnBy);
@@ -201,15 +228,19 @@ window.LiverySets = function (T, renderer, changed) {
     function setLights({ color, level }) {
       const c = new T.Color(color);
       for (const m of baked) { m.color.copy(c); m.lightMapIntensity = meta.scale * level; }
+      for (const m of live) { m.color.copy(m.userData.base); if (m.metalness < 0.5) m.color.multiply(c); m.lightMapIntensity = (meta.roomScale || meta.scale) * level; }
       cellMat.color.copy(c).multiplyScalar(meta.glow * level);
       rects.forEach((r, i) => { r.color.copy(c); r.intensity = meta.glow * level * shares[i]; });
+      for (const r of roomRects) { r.color.copy(c); r.intensity = meta.glow * level * r.userData.share; }
+      ptCell.emissive.copy(c);
+      ptCell.emissiveIntensity = meta.glow * level;
     }
     return {
       group: g, light: null, view: { yaw: 2.44, pitch: 0.12 }, reflect: 0, floorRough: 0.1, bloom, sink: 0.004, sealed: true, lift: 0, night: false,
       setLights, occluders: [], carLights, beams: false, fog: null, floor: null,
-      mirrors, floorVis: floorMat, reflectors: [floorMat, ...mirrorMats], panels: panelRects, filmic: true, emitters, blender: { spot: spot.toArray(), turn: turnBy },
+      mirrors, floorVis: floorMat, reflectors: [floorMat, ...mirrorMats, ...live], panels: panelRects, filmic: true, emitters, blender: { spot: spot.toArray(), turn: turnBy },
       room: { x0: Math.min(lo.x, hi.x) + 0.5, x1: Math.max(lo.x, hi.x) - 0.5, z0: Math.min(lo.z, hi.z) + 0.5, z1: Math.max(lo.z, hi.z) - 0.5, y1: Math.max(lo.y, hi.y) - 0.3, yaw: turnBy },
-      moods: SHOWROOM_MOODS, exposure, defaultMood: 'accurate'
+      exposure, pathLights: roomRects.length && floorAlbedo ? roomRects : null, pathCells: ptCell
     };
   }
 

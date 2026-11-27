@@ -26,7 +26,7 @@ internal static class CarModelPack
         byte[] plain;
         using (var packed = new MemoryStream())
         {
-            using (var brotli = new BrotliStream(packed, CompressionLevel.SmallestSize, leaveOpen: true))
+            using (var brotli = new BrotliStream(packed, CompressionLevel.Optimal, leaveOpen: true))
                 brotli.Write(glb);
             plain = packed.ToArray();
         }

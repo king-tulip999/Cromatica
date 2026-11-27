@@ -14,6 +14,7 @@ using Core.Controls;
 using Core.Processes;
 using Core.Services;
 using Core.SimRacing;
+using Core.SimRacing.Setups;
 using Core.Theme;
 using Core.Views;
 using Microsoft.Web.WebView2.Core;
@@ -24,7 +25,7 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
 {
     private const string Host = "liveryshop.velocita";
     private const string ModelHost = "models.livrea";
-    private const string CarHost = "cars.livrea";
+    private const string PaintHost = "paints.livrea";
 
     private readonly Grid _root = new();
     private readonly Grid _editor = new();
@@ -226,8 +227,8 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
             core.SetVirtualHostNameToFolderMapping(Host, site, CoreWebView2HostResourceAccessKind.Deny);
             core.AddWebResourceRequestedFilter($"https://{ModelHost}/*", CoreWebView2WebResourceContext.All);
             core.WebResourceRequested += (_, e) => ServeModel(environment, e);
-            core.AddWebResourceRequestedFilter($"https://{CarHost}/*", CoreWebView2WebResourceContext.Image);
-            core.WebResourceRequested += (_, e) => ServeCarPicture(environment, e);
+            core.AddWebResourceRequestedFilter($"https://{PaintHost}/*", CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += (_, e) => ServePaint(environment, e);
             CarModels.Progress += OnModelProgress;
             await core.AddScriptToExecuteOnDocumentCreatedAsync(ThemeScript());
             if (!ReferenceEquals(_web, web)) return;
@@ -499,6 +500,9 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
                 case "save":
                     Post(await SaveAsync(message, id));
                     break;
+                case "paints":
+                    Post(await PaintsAsync(message, id));
+                    break;
                 case "template":
                     Post(await TemplateAsync(message, id));
                     break;
@@ -514,11 +518,14 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
                 case "blender":
                     Post(await BlenderStateAsync(id));
                     break;
-                case "blender-render" when _demo:
-                    Post(new { id, error = "Rendering in Blender is off in demo mode." });
-                    break;
                 case "blender-render":
                     Post(await BlenderRenderAsync(message, id));
+                    break;
+                case "save-picture" when _demo:
+                    Post(new { id, error = "Saving is off in demo mode." });
+                    break;
+                case "save-picture":
+                    Post(await SavePictureAsync(message, id));
                     break;
             }
         }
@@ -570,6 +577,7 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
             paintFolder = IracingPaint.Folder,
             versions = !demo,
             sample = demo,
+            demo,
             cars = cars.Select(c => new { dir = c.Dir, name = c.Name }).ToList(),
         };
     }
@@ -602,13 +610,14 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
                 variant = variant is null ? null : CarModelPack.VariantName(variant),
                 label = CarModels.Find(key)?.Label,
                 name = names.TryGetValue(car, out var name) ? name : car,
+                cls = SetupCars.Describe(car, null).Class,
                 size = CarModels.Find(key)?.Size ?? CarModels.SizeOnDisk(key),
                 state = progress is not null ? "downloading" : CarModels.HasLocal(key) ? "ready" : "available",
                 done = progress?.Done ?? 0,
                 total = progress?.Total ?? 0,
             };
         }).ToList();
-        return new { id, list, error = CarModels.CatalogError };
+        return new { id, list, classes = SetupCars.Classes, error = CarModels.CatalogError };
     }
 
     private object ModelState(string key, int? id)
@@ -672,6 +681,24 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         return new { id, png = Convert.ToBase64String(picture) };
     }
 
+    private async Task<object> SavePictureAsync(JsonElement message, int? id)
+    {
+        byte[] picture = Convert.FromBase64String(Text(message, "data") ?? "");
+        if (picture.Length == 0) throw new InvalidOperationException("There was no picture to save.");
+        if (!External.Allowed("save dialog")) return new { id, canceled = true };
+        string name = string.Concat((Text(message, "name") ?? "").Split(Path.GetInvalidFileNameChars())).Trim();
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Save picture",
+            Filter = "PNG picture (*.png)|*.png",
+            FileName = name.Length > 0 ? name : "Livrea render.png",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+        };
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true) return new { id, canceled = true };
+        await File.WriteAllBytesAsync(dialog.FileName, picture);
+        return new { id, file = Path.GetFileName(dialog.FileName) };
+    }
+
     private void OnModelProgress(string key, long done, long total) => Post(new { type = "model-progress", key, done, total });
 
     private static async void ServeModel(CoreWebView2Environment environment, CoreWebView2WebResourceRequestedEventArgs e)
@@ -694,24 +721,54 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         deferral.Complete();
     }
 
-    private static void ServeCarPicture(CoreWebView2Environment environment, CoreWebView2WebResourceRequestedEventArgs e)
+    private static async Task<object> PaintsAsync(JsonElement message, int? id)
     {
-        if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri) || uri.Host != CarHost) return;
-        string name = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/'));
-        string dir = name.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? name[..^4] : "";
-        Stream? picture = null;
-        if (CarArt.KeyOfDir(dir) is { } key)
+        string? car = Text(message, "car");
+        if (car is null || !IracingPaint.IsCarDir(car)) return new { id, error = "Pick the car in the Export tab first." };
+        long? member = message.TryGetProperty("member", out var m) && m.TryGetInt64(out long n) && n > 0 ? n : null;
+        var list = await Task.Run(() => PaintLibrary.List(car, member));
+        return new
         {
-            try { picture = Application.GetResourceStream(new Uri($"pack://application:,,,/Core;component/Assets/Cars/{key}.png"))?.Stream; }
-            catch (IOException) { }
+            id,
+            list = list.Select(e => new
+            {
+                file = e.File,
+                spec = e.Spec,
+                owner = e.Owner,
+                team = e.Team,
+                num = e.Numbers,
+                name = e.Name,
+                changed = e.Changed,
+                mine = e.Mine,
+                thumb = $"https://{PaintHost}/thumb/{Uri.EscapeDataString(car)}/{Uri.EscapeDataString(e.File)}",
+                url = $"https://{PaintHost}/file/{Uri.EscapeDataString(car)}/{Uri.EscapeDataString(e.File)}",
+                specUrl = e.Spec is null ? null : $"https://{PaintHost}/file/{Uri.EscapeDataString(car)}/{Uri.EscapeDataString(e.Spec)}",
+            }).ToList(),
+        };
+    }
+
+    private static async void ServePaint(CoreWebView2Environment environment, CoreWebView2WebResourceRequestedEventArgs e)
+    {
+        if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri) || uri.Host != PaintHost) return;
+        var parts = uri.AbsolutePath.Trim('/').Split('/').Select(Uri.UnescapeDataString).ToArray();
+        const string cors = "Cache-Control: no-store\r\nAccess-Control-Allow-Origin: https://" + Host;
+        var deferral = e.GetDeferral();
+        byte[]? bytes = null;
+        bool thumb = parts.Length == 3 && parts[0] == "thumb";
+        if (parts.Length == 3 && (thumb || parts[0] == "file") && PaintLibrary.PathOf(parts[1], parts[2]) is { } path)
+        {
+            try { bytes = await Task.Run(() => thumb ? PaintLibrary.Thumb(path) : File.ReadAllBytes(path)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) { }
         }
         try
         {
-            e.Response = picture is null
-                ? environment.CreateWebResourceResponse(null, 404, "Not found", "Cache-Control: no-store")
-                : environment.CreateWebResourceResponse(picture, 200, "OK", "Content-Type: image/png\r\nCache-Control: max-age=86400");
+            e.Response = bytes is null
+                ? environment.CreateWebResourceResponse(null, 404, "Not found", cors)
+                : environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK",
+                    $"Content-Type: {(thumb ? "image/png" : "application/octet-stream")}\r\n{cors}\r\nContent-Length: {bytes.Length.ToString(CultureInfo.InvariantCulture)}");
         }
         catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException) { }
+        deferral.Complete();
     }
 
     private async Task<object> TemplateAsync(JsonElement message, int? id)

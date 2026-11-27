@@ -52,7 +52,6 @@ internal sealed class CarModelPicker : ContentControl
             top.Children.Add(button);
         }
         top.Children.Add(_search);
-        _summary.Margin = new Thickness(0, 10, 0, 0);
 
         _carScroll = new ScrollViewer { Content = _cars, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
         var body = new DockPanel { LastChildFill = true };
@@ -149,6 +148,8 @@ internal sealed class CarModelPicker : ContentControl
                 : $"{RaceFormat.Count(local, "model")} downloaded, {StorageCleanup.Size(used)} on this PC. A model also downloads when you open its car in 3D."
                   + (CarModels.CatalogError is { } failure ? " " + failure : "")
                   + (_app.Demo ? " Downloads are off in demo mode." : "");
+        DockPanel.SetDock(_summary, _list.Count == 0 ? Dock.Top : Dock.Bottom);
+        _summary.Margin = new Thickness(0, _list.Count == 0 ? 0 : 10, 0, 0);
 
         _classes.Children.Clear();
         foreach (var cls in classes)

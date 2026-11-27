@@ -20,7 +20,7 @@ internal sealed class SetupScreen : UserControl
     private Core.Views.Pages.CarModelPicker? _models;
     private FrameworkElement? _column;
 
-    private const double ColumnWidth = 600, HeaderGap = 16, WordmarkHeight = 62, MarkGap = 14;
+    private const double ColumnWidth = 600, HeaderGap = 16, WordmarkHeight = 62, MarkGap = 16;
 
     public SetupScreen(AppServices app, bool firstRun, Action done)
     {
@@ -127,9 +127,9 @@ internal sealed class SetupScreen : UserControl
 
     private FrameworkElement Brand()
     {
-        var word = new WordmarkText();
+        var word = new WordmarkText { SkipLead = true };
         Ui.FitWordmark(word, WordmarkHeight);
-        var mark = new BrandMark { Width = WordmarkHeight, Height = WordmarkHeight, Margin = new Thickness(0, 0, MarkGap, 0), VerticalAlignment = VerticalAlignment.Center };
+        var mark = new BrandMark { Trimmed = true, Height = WordmarkHeight * WordmarkText.InkScale, Margin = new Thickness(0, 0, MarkGap, 0), VerticalAlignment = VerticalAlignment.Center };
         mark.SetResourceReference(BrandMark.ForegroundProperty, "LogoFg");
         mark.SetResourceReference(BrandMark.AccentProperty, "LogoAccent");
         var row = new StackPanel { Orientation = Orientation.Horizontal, Children = { mark, word } };

@@ -393,22 +393,33 @@ internal static class CarModels
                 continue;
             }
             string? label = isVariant ? null : labels.GetValueOrDefault(key);
-            byte[] bytes = File.ReadAllBytes(glb);
-            string sourceHash = CarModelPack.Hash(bytes);
             string file = CarModelPack.FileFor(key);
             string target = Path.Combine(output, file);
             var before = old.FirstOrDefault(e => e.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
             string stampPath = Path.Combine(output, "stamps", Path.ChangeExtension(file, ".sha256"));
             Directory.CreateDirectory(Path.GetDirectoryName(stampPath)!);
-            if (before is not null && File.Exists(target) && File.Exists(stampPath) && File.ReadAllText(stampPath).Trim() == sourceHash)
+            var model = new FileInfo(glb);
+            string sizeAndDate = $"{model.Length} {model.LastWriteTimeUtc.Ticks}";
+            string[] stamp = File.Exists(stampPath) ? File.ReadAllText(stampPath).Trim().Split(' ', 2) : [];
+            bool packedBefore = before is not null && File.Exists(target);
+            if (packedBefore && stamp.Length == 2 && stamp[1] == sizeAndDate)
             {
-                entries.Add(before with { Label = label });
+                entries.Add(before! with { Label = label });
+                log.WriteLine($"{key}: unchanged");
+                continue;
+            }
+            byte[] bytes = File.ReadAllBytes(glb);
+            string sourceHash = CarModelPack.Hash(bytes);
+            if (packedBefore && stamp.Length > 0 && stamp[0] == sourceHash)
+            {
+                File.WriteAllText(stampPath, $"{sourceHash} {sizeAndDate}");
+                entries.Add(before! with { Label = label });
                 log.WriteLine($"{key}: unchanged");
                 continue;
             }
             byte[] pack = CarModelPack.Seal(bytes, secret);
             File.WriteAllBytes(target, pack);
-            File.WriteAllText(stampPath, sourceHash);
+            File.WriteAllText(stampPath, $"{sourceHash} {sizeAndDate}");
             var entry = new CarModelEntry(key, file, pack.LongLength, CarModelPack.Hash(pack), (before?.Version ?? 0) + 1, label);
             entries.Add(entry);
             log.WriteLine($"{key}: {bytes.LongLength / 1048576.0:0.0} MB -> {pack.LongLength / 1048576.0:0.0} MB");

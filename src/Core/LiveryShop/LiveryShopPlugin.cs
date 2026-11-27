@@ -19,7 +19,7 @@ internal sealed class LiveryShopPlugin : Plugin
     public override int Order => 65;
 
     public override string Reads =>
-        "While its page is open: the car folders in Documents\\iRacing\\paint, and your customer ID and last car from your newest telemetry files. The car template files you choose to load. For the car preview: iRacing's own car picture service on this PC (only while the iRacing app is open).";
+        "While its page is open: the car folders in Documents\\iRacing\\paint, and your customer ID and last car from your newest telemetry files. When you open Load livery: the paint files in that car's folder, and driver and team names from that car's newest telemetry files. The car template files you choose to load. For the car preview: iRacing's own car picture service on this PC (only while the iRacing app is open).";
     public override string BackgroundWork =>
         "None while its page is closed. While it's open, the editor runs in a WebView2 window inside Livrea and saves your paint shortly after each change.";
     public override string Changes =>

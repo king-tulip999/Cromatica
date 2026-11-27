@@ -128,12 +128,106 @@ def see_through(mat, node, original, below, clip=False):
     links.new(mix(math('LESS_THAN', alpha, below), solid, pane), out.inputs['Surface'])
 
 
+def setting(node, name, prop, value):
+    if name and name in node.inputs:
+        try:
+            node.inputs[name].default_value = value
+            return True
+        except (TypeError, ValueError, AttributeError):
+            pass
+    if prop and hasattr(node, prop):
+        try:
+            setattr(node, prop, value)
+            return True
+        except (TypeError, ValueError, AttributeError):
+            pass
+    return False
+
+
+def glare(tree, kinds):
+    node = tree.nodes.new('CompositorNodeGlare')
+    for menu, enum in kinds:
+        if setting(node, 'Type', 'glare_type', menu if 'Type' in node.inputs else enum):
+            break
+    setting(node, 'Quality', 'quality', 'High' if 'Quality' in node.inputs else 'HIGH')
+    return node
+
+
+def glow(scene):
+    scene.render.use_compositing = True
+    if hasattr(scene, 'compositing_node_group'):
+        tree = bpy.data.node_groups.new('Livrea glow', 'CompositorNodeTree')
+        tree.interface.new_socket('Image', in_out='OUTPUT', socket_type='NodeSocketColor')
+        sink = tree.nodes.new('NodeGroupOutput').inputs[0]
+        scene.compositing_node_group = tree
+    else:
+        scene.use_nodes = True
+        tree = scene.node_tree
+        tree.nodes.clear()
+        sink = tree.nodes.new('CompositorNodeComposite').inputs['Image']
+    layers = tree.nodes.new('CompositorNodeRLayers')
+
+    bloom = glare(tree, (('Bloom', 'BLOOM'), ('Fog Glow', 'FOG_GLOW')))
+    setting(bloom, 'Threshold', 'threshold', 0.8)
+    setting(bloom, 'Smoothness', None, 0.5)
+    setting(bloom, 'Strength', None, 0.35)
+    setting(bloom, 'Size', None, 0.75)
+    setting(bloom, None, 'size', 9)
+    setting(bloom, None, 'mix', -0.6)
+
+    streaks = glare(tree, (('Streaks', 'STREAKS'),))
+    setting(streaks, 'Threshold', 'threshold', 1.2)
+    setting(streaks, 'Smoothness', None, 0.5)
+    setting(streaks, 'Strength', None, 0.18)
+    setting(streaks, 'Tint', None, (0.7, 0.82, 1.0, 1.0))
+    setting(streaks, 'Streaks', 'streaks', 2)
+    setting(streaks, 'Streaks Angle', 'angle_offset', 0.0)
+    setting(streaks, 'Iterations', 'iterations', 4)
+    setting(streaks, 'Fade', 'fade', 0.95)
+    setting(streaks, 'Color Modulation', 'color_modulation', 0.0)
+    setting(streaks, None, 'mix', -0.8)
+
+    tree.links.new(layers.outputs['Image'], bloom.inputs['Image'])
+    tree.links.new(bloom.outputs['Image'], streaks.inputs['Image'])
+    tree.links.new(streaks.outputs['Image'], sink)
+
+
+def film(path):
+    import numpy as np
+    image = bpy.data.images.load(path)
+    image.colorspace_settings.name = 'Non-Color'
+    w, h = image.size
+    px = np.empty(w * h * 4, np.float32)
+    image.pixels.foreach_get(px)
+    px = px.reshape(h, w, 4)
+
+    def smooth(a, b, x):
+        t = np.clip((x - a) / (b - a), 0.0, 1.0)
+        return t * t * (3.0 - 2.0 * t)
+
+    c = np.clip(px[..., :3], 0.0, 1.0)
+    lum = c @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    c = c + (c * c * (3.0 - 2.0 * c) - c) * 0.55
+    cool, warm = np.array([0.9, 0.98, 1.06], np.float32), np.array([1.05, 1.0, 0.94], np.float32)
+    tone = cool + (warm - cool) * smooth(0.15, 0.75, lum)[..., None]
+    c = c * (1.0 + (tone - 1.0) * 0.7)
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    qx, qy = ((x + 0.5) / w - 0.5) * (w / h), (y + 0.5) / h - 0.5
+    c = c * (1.0 - 0.6 * smooth(0.35, 1.15, np.sqrt(qx * qx + qy * qy)))[..., None]
+    c = c + (np.random.default_rng(7).random((h, w, 1), np.float32) - 0.5) * 0.045
+    px[..., :3] = np.clip(c, 0.0, 1.0)
+    image.pixels.foreach_set(px.ravel())
+    image.filepath_raw = path
+    image.file_format = 'PNG'
+    image.save()
+
+
 def main():
     scene = bpy.context.scene
     status('device ' + gpu(scene))
     scene.render.engine = 'CYCLES'
     scene.cycles.samples = int(JOB['samples'])
-    scene.cycles.use_denoising = True
+    scene.cycles.use_denoising = bool(JOB.get('denoise', True))
     scene.render.resolution_x = int(JOB['width'])
     scene.render.resolution_y = int(JOB['height'])
     scene.render.resolution_percentage = 100
@@ -216,11 +310,13 @@ def main():
     data.clip_end = 500
     scene.camera = camera
 
+    glow(scene)
     status('rendering')
     bpy.app.handlers.render_stats.append(on_stats)
     scene.render.filepath = JOB['output']
     bpy.ops.render.render(write_still=True)
     bpy.app.handlers.render_stats.remove(on_stats)
+    film(JOB['output'])
     status('done')
 
 

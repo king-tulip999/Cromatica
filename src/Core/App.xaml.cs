@@ -114,6 +114,7 @@ public partial class App : Application
             ConfigStore.ReadOnly = true;
             config = ConfigStore.Normalize(ConfigStore.Fresh());
             if (!fresh) UseDemoConfig(ref config);
+            config.Ui.CloseToTray = false;
         }
         else
         {

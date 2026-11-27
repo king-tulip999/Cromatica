@@ -1,23 +1,48 @@
 window.LiveryPaint3D = function (A) {
   const T = THREE, stage = A.stage;
+  function RT(w, h, o) { return legacyTarget(new T.WebGLRenderTarget(w, h, o)); }
+  function legacyTarget(t) { t.isXRRenderTarget = true; if (t.texture.colorSpace === T.NoColorSpace) t.texture.colorSpace = T.LinearSRGBColorSpace; return t; }
+  function legacyShading() {
+    const C = T.ShaderChunk;
+    if (C.lights_pars_begin.includes('ambientLightColor * PI')) return;
+    const swap = (o, k, a, b) => { if (!o[k].includes(a)) throw new Error('Unexpected three.js shader: ' + k); o[k] = o[k].replace(a, b); };
+    swap(C, 'lights_pars_begin', 'vec3 irradiance = ambientLightColor;', 'vec3 irradiance = ambientLightColor * PI;');
+    swap(C, 'lights_pars_begin', 'vec3 irradiance = mix( hemiLight.groundColor, hemiLight.skyColor, hemiDiffuseWeight );', 'vec3 irradiance = mix( hemiLight.groundColor, hemiLight.skyColor, hemiDiffuseWeight ) * PI;');
+    const c = C.lights_pars_begin, a = c.indexOf('float getDistanceAttenuation('), b = c.indexOf('\n}', a);
+    if (a < 0 || b < 0) throw new Error('Unexpected three.js shader: lights_pars_begin');
+    C.lights_pars_begin = c.slice(0, a) + 'float getDistanceAttenuation( const in float lightDistance, const in float cutoffDistance, const in float decayExponent ) {\n\tif ( cutoffDistance > 0.0 && decayExponent > 0.0 ) return pow( saturate( - lightDistance / cutoffDistance + 1.0 ), decayExponent );\n\treturn 1.0;' + c.slice(b);
+    swap(C, 'lights_physical_pars_fragment', 'vec3 irradiance = dotNL * directLight.color;', 'vec3 irradiance = dotNL * directLight.color * PI;');
+    swap(C, 'lights_physical_pars_fragment', 'vec3 ccIrradiance = dotNLcc * directLight.color;', 'vec3 ccIrradiance = dotNLcc * directLight.color * PI;');
+    swap(C, 'lights_fragment_maps', 'lightMapTexel.rgb * lightMapIntensity;', 'lightMapTexel.rgb * lightMapIntensity * PI;');
+    swap(T.ShaderLib.basic, 'fragmentShader', 'lightMapTexel.rgb * lightMapIntensity * RECIPROCAL_PI;', 'lightMapTexel.rgb * lightMapIntensity;');
+    const sm = C.shadowmap_pars_fragment, s0 = sm.indexOf('float phi = interleavedGradientNoise', sm.indexOf('float getShadow( sampler2DShadow')), s1 = sm.indexOf(') * 0.2;', s0);
+    if (s0 < 0 || s1 < 0) throw new Error('Unexpected three.js shader: shadowmap_pars_fragment');
+    const tap = (x, y) => `texture( shadowMap, vec3( shadowCoord.xy + vec2( ${x}.0, ${y}.0 ) * radius, shadowCoord.z ) )`;
+    const taps = [];
+    for (const y of [-1, 0, 1]) for (const x of [-1, 0, 1]) taps.push(tap(x, y));
+    C.shadowmap_pars_fragment = sm.slice(0, s0) + 'shadow = ( ' + taps.join(' + ') + ' ) / 9.0;' + sm.slice(s1 + 8);
+  }
   const wrap = document.createElement('div');
   wrap.className = 'v3';
   wrap.innerHTML = '<canvas class="v3gl"></canvas><canvas class="v3ov"></canvas>'
     + '<div class="v3bar"><button class="btn v3car" data-v3="load" title="3D car"></button><select class="v3variant hidden" title="Car variant" aria-label="Car variant"></select><span class="tb"><button class="btn ib" data-v3="load" aria-label="Load 3D model" title="Load 3D model"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 11.5V2.5M5.5 6L9 2.5 12.5 6M2.5 11v4.5h13V11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="btn ib" data-v3="part" aria-pressed="false" aria-label="Paintable part" title="Pick which part of the model your paint goes on"><svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9" cy="9" r="1.6" fill="currentColor"/><path d="M9 1v2.5M9 14.5V17M1 9h2.5M14.5 9H17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span><span class="v3fill"></span>'
-    + '<span class="tb"><select class="v3view" title="Camera"><option value="">Camera</option><option value="front3">Front ¾</option><option value="side">Side</option><option value="rear3">Rear ¾</option><option value="front">Front</option><option value="top">Top</option></select><button class="btn ib" data-v3="night" aria-pressed="false" aria-label="Night" title="Night"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M14.5 11.5A6.5 6.5 0 016.5 3.5a6.5 6.5 0 108 8z" fill="currentColor"/></svg></button><button class="btn ib" data-v3="light" aria-pressed="false" aria-label="Adjust light" title="Adjust light"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 4.5h12M3 9h12M3 13.5h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="4.5" r="1.8" fill="currentColor"/><circle cx="12" cy="9" r="1.8" fill="currentColor"/><circle cx="8" cy="13.5" r="1.8" fill="currentColor"/></svg></button><button class="btn ib" data-v3="spin" aria-pressed="false" aria-label="Turntable" title="Turntable"><svg viewBox="0 0 18 18" aria-hidden="true"><ellipse cx="9" cy="11" rx="7" ry="3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 3v5M12.5 14.3l1.6.9-1.6.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="btn ib" data-v3="shot" aria-label="Save picture" title="Save picture"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 6h3l1.5-2h5L13 6h3v9H2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9" cy="10.5" r="2.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="btn ib hidden" data-v3="blender" aria-label="Render in Blender" title="Render in Blender"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5l1.6 4.9 4.9 1.6-4.9 1.6L9 15.5l-1.6-4.9L2.5 9l4.9-1.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span></div>'
-    + '<span class="v3hint">Right-drag to turn · middle-drag to move · scroll to zoom</span>'
+    + '<span class="tb"><select class="v3view" title="Camera"><option value="">Camera</option><option value="front3">Front ¾</option><option value="side">Side</option><option value="rear3">Rear ¾</option><option value="front">Front</option><option value="top">Top</option></select><button class="btn ib" data-v3="home" aria-label="Recenter" title="Recenter"><svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="9" r="1.4" fill="currentColor"/><path d="M9 1.5v2.5M9 14v2.5M1.5 9H4M14 9h2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><button class="btn ib" data-v3="night" aria-pressed="false" aria-label="Night" title="Night"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M14.5 11.5A6.5 6.5 0 016.5 3.5a6.5 6.5 0 108 8z" fill="currentColor"/></svg></button><button class="btn ib" data-v3="camlight" aria-pressed="false" aria-label="Camera light" title="Camera light"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M7.6 11.3A4.6 4.6 0 1 1 10.4 11.3V13H7.6zM7.4 15.5h3.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="btn ib" data-v3="light" aria-pressed="false" aria-label="Adjust light" title="Adjust light"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 4.5h12M3 9h12M3 13.5h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="4.5" r="1.8" fill="currentColor"/><circle cx="12" cy="9" r="1.8" fill="currentColor"/><circle cx="8" cy="13.5" r="1.8" fill="currentColor"/></svg></button><button class="btn ib" data-v3="spin" aria-pressed="false" aria-label="Turntable" title="Turntable"><svg viewBox="0 0 18 18" aria-hidden="true"><ellipse cx="9" cy="11" rx="7" ry="3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 3v5M12.5 14.3l1.6.9-1.6.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="btn ib" data-v3="shot" aria-label="Save picture" title="Save picture"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 6h3l1.5-2h5L13 6h3v9H2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9" cy="10.5" r="2.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="btn ib hidden" data-v3="blender" aria-label="Render in Blender" title="Render in Blender"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5l1.6 4.9 4.9 1.6-4.9 1.6L9 15.5l-1.6-4.9L2.5 9l4.9-1.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span></div>'
+    + '<span class="v3hint">Right-drag to turn · middle-drag to move · scroll to zoom where you point · hold right-click and use WASD to fly</span>'
     + '<div class="v3light hidden"><div class="f">'
-    + '<div class="w v3roomdl hidden"><button class="btn primary"></button><p class="note">Downloads once, then stays on this PC. Manage downloads in Settings.</p></div><label class="w">Room<select class="v3room"></select></label><label class="w">Mood<select class="v3mood"></select></label><label class="w">Strips<select class="v3strip"></select></label><label class="w">Ceiling<select class="v3ceil"></select></label>'
+    + '<div class="w v3roomdl hidden"><button class="btn primary"></button><p class="note">Downloads once, then stays on this PC. Manage downloads in Settings.</p></div><label class="w">Room<select class="v3room"></select></label><label class="w">Strips<select class="v3strip"></select></label><label class="w">Ceiling<select class="v3ceil"></select></label>'
     + '<label class="w">Light brightness<input type="range" class="v3lb" min="0.2" max="1.6" step="0.01"></label>'
     + '<label>Light color<input type="color" class="v3lc"></label>'
     + '<label class="w v3refl">Reflections<input type="range" data-l="refl" min="0" max="2" step="0.05"></label>'
-    + '<label class="w">Glow<input type="range" class="v3glow" min="0" max="1" step="0.01"></label>'
-    + '<label class="w">Cinematic<input type="range" class="v3film" min="0" max="1" step="0.01"></label>'
+    + '<label class="w">Field of view<input type="range" data-l="fov" min="15" max="90" step="1"></label>'
+    + '<label class="w">Focus blur<input type="range" data-l="blur" min="0" max="1" step="0.01"></label>'
+    + '<div class="w"><label class="chk"><input type="checkbox" class="v3fast">Faster 3D</label><p class="note">Lower resolution, no glow or depth blur. Saved pictures stay full quality.</p></div>'
     + '<div class="w v3blend" style="grid-column:1/-1"><button class="btn hidden" data-v3="blender2">Render in Blender</button><p class="note v3blendnote hidden"></p></div>'
     + '</div></div>'
     + '<div class="v3empty hidden"><p class="v3none">No 3D model yet.</p><button class="btn primary hidden" data-v3="dl"></button><p class="note v3dlnote hidden">Downloads once, then stays on this PC. Manage downloads in Settings.</p><button class="btn primary" data-v3="load">Load 3D model</button></div>'
     + '<div class="v3busy hidden"><div class="v3busyCard"><span>Loading the 3D car…</span><span class="v3busyTip hidden">First load on this PC: the 3D materials are being prepared, so this takes longer. After this, cars open much faster.</span><div class="v3busyBar"><i></i></div></div></div>'
     + '<div class="v3job hidden" role="status"><div class="v3jobTop"><span>Rendering in Blender</span><span class="v3jobTime"></span></div><div class="v3busyBar on"><i></i></div><span class="note v3jobText"></span></div>'
+    + '<div class="modal hidden v3blendM" role="dialog" aria-modal="true" aria-label="Render in Blender"><div class="card" style="max-width:380px"><h1>Render in Blender</h1><p class="note">Makes a separate picture of this view. The 3D scene doesn’t change.</p><div class="f"><label class="w">Picture size<select class="v3bsize"><option value="1280">1280 px wide</option><option value="1920">1920 px wide</option><option value="2560">2560 px wide</option><option value="3840">3840 px wide</option></select></label><label class="w">Quality<select class="v3bq"><option value="64">Fast</option><option value="128">Balanced</option><option value="512">Best</option></select></label><label class="chk w"><input type="checkbox" class="v3bdn">Remove noise</label></div><div class="wzNav"><span style="flex:1"></span><button class="btn" data-v3="blendcancel">Cancel</button><button class="btn primary" data-v3="blendgo">Render</button></div></div></div>'
+    + '<div class="v3slow hidden" role="status"><span class="v3slowText"></span><div class="v3slowBtns"><button class="btn" data-v3="slowno"></button><button class="btn primary" data-v3="slowyes">Use faster 3D</button></div></div>'
     + '<div class="v3menu hidden" role="dialog" aria-label="3D car"></div>'
     + '<style>.v3bar:not(.instage) [data-v3=night],.v3bar:not(.instage) [data-v3=light],.v3light:not(.instage){display:none!important}</style>';
   stage.appendChild(wrap);
@@ -90,15 +115,16 @@ window.LiveryPaint3D = function (A) {
   });
 
   const renderer = new T.WebGLRenderer({ canvas: gl, antialias: true, alpha: true });
-  renderer.outputEncoding = T.sRGBEncoding;
+  renderer.outputColorSpace = T.SRGBColorSpace;
+  legacyShading();
   T.ShaderChunk.tonemapping_pars_fragment = T.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }',
     'vec3 CustomToneMapping( vec3 color ) { color *= toneMappingExposure; float m = max( max( color.r, color.g ), color.b ); if ( m <= 0.8 ) return color; return color * ( ( 0.8 + 0.2 * ( 1.0 - exp( -( m - 0.8 ) / 0.2 ) ) ) / m ); }')
-    .replace('vec3 OptimizedCineonToneMapping( vec3 color ) {',
+    .replace('vec3 CineonToneMapping( vec3 color ) {',
       'float filmicCurve( float x ) { float t = ( clamp( log2( max( x, 1e-6 ) ), -11.0, 4.0 ) + 3.5 ) / 7.5; float y = ((((((-0.496356 * t + 0.606281) * t + 1.336041) * t - 1.193663) * t - 1.497628) * t + 0.767292) * t + 1.155027) * t + 0.333220; y = clamp( y, 0.0, 1.0 ); return y <= 0.04045 ? y / 12.92 : pow( ( y + 0.055 ) / 1.055, 2.4 ); }\n'
-      + 'vec3 OptimizedCineonToneMapping( vec3 color ) {\ncolor *= toneMappingExposure;\nreturn vec3( filmicCurve( color.r ), filmicCurve( color.g ), filmicCurve( color.b ) );\n');
+      + 'vec3 CineonToneMapping( vec3 color ) {\ncolor *= toneMappingExposure;\nreturn vec3( filmicCurve( color.r ), filmicCurve( color.g ), filmicCurve( color.b ) );\n');
   renderer.setClearColor(0x000000, 0);
   const scene = new T.Scene();
-  const MAX_FOV = 90, ROOM_ZOOM = 2.4;
+  const MAX_FOV = 90, WIDEST_FOV = 140, ROOM_ZOOM = 2.4;
   const baseFov = 35, camera = new T.PerspectiveCamera(baseFov, 1, 0.05, 200);
   const hemi = new T.HemisphereLight(0xffffff, 0x3a3634, 0.55);
   scene.add(hemi);
@@ -111,6 +137,8 @@ window.LiveryPaint3D = function (A) {
   scene.add(sun, sun.target);
   const fill = new T.DirectionalLight(0xffffff, 0.35);
   scene.add(fill, fill.target);
+  const camLight = new T.PointLight(0xffffff, 0, 0, 1.5);
+  scene.add(camLight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFShadowMap;
   const ground = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShadowMaterial({ opacity: 0.35 }));
@@ -126,7 +154,8 @@ window.LiveryPaint3D = function (A) {
     let o = null;
     try { o = JSON.parse(localStorage.getItem('liveryshop-scene') || 'null'); } catch (e) { }
     const base = SCENES.studio;
-    return { ...base, key: 'studio', refl: o && o.v === base.v && typeof o.refl === 'number' ? o.refl : base.refl };
+    const num = (k, lo, hi, d) => o && typeof o[k] === 'number' ? Math.max(lo, Math.min(hi, o[k])) : d;
+    return { ...base, key: 'studio', refl: o && o.v === base.v && typeof o.refl === 'number' ? o.refl : base.refl, fov: num('fov', 15, 90, 35), blur: o && o.blurV === 2 ? num('blur', 0, 1, 0.25) : 0.25, blurV: 2 };
   })();
 
   const D2R = Math.PI / 180, f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer);
@@ -204,8 +233,9 @@ window.LiveryPaint3D = function (A) {
 
 
   const floorScene = new T.Scene();
-  const mirrorRT = new T.WebGLRenderTarget(1, 1);
-  mirrorRT.texture.encoding = T.sRGBEncoding;
+  const mirrorRT = RT(1, 1);
+  mirrorRT.texture.colorSpace = T.SRGBColorSpace;
+  mirrorRT.texture.internalFormat = 'RGBA8';
   const floorUni = { mirror: { value: mirrorRT.texture }, res: { value: new T.Vector2(1, 1) }, col: { value: new T.Color() }, center: { value: new T.Vector2() }, span: { value: new T.Vector2(1, 1) }, size: { value: 1 }, amount: { value: 0 }, onSet: { value: 0 }, clip: { value: 0 }, gap: { value: new T.Vector2() }, rough: { value: 0 }, blurStep: { value: 0 } };
   const floor = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShaderMaterial({
     uniforms: floorUni, transparent: true, depthWrite: false,
@@ -229,19 +259,25 @@ window.LiveryPaint3D = function (A) {
     floorUni.center.value.set(c.x, c.z);
     floorUni.span.value.set(sx, sz);
   }
-  const dof = 0;
-  let glow = (() => { try { const v = parseFloat(localStorage.getItem('liveryshop-glow')); return isNaN(v) ? 0 : v; } catch (e) { return 0; } })();
+  let dof = look.blur;
+  const glow = 0.25;
   let shooting = false;
-  let film = (() => { try { const v = parseFloat(localStorage.getItem('liveryshop-film')); return isNaN(v) ? 0.75 : v; } catch (e) { return 0.75; } })();
+  let fast3d = (() => { try { return localStorage.getItem('livrea-fast3d') === '1'; } catch (e) { return false; } })();
+  let slowAsked = false, softwareChecked = false, lastFrameAt = 0;
+  const frameGaps = [], SLOW_FRAME_MS = 1000 / 24;
+  const film = 1;
   function lightsKey(kind) { return 'liveryshop-lights-' + kind; }
   function loadLights(kind, fallback) {
-    try { const o = JSON.parse(localStorage.getItem(lightsKey(kind)) || 'null'); if (o) return { ...fallback, ...o }; } catch (e) { }
+    try { const o = JSON.parse(localStorage.getItem(lightsKey(kind)) || 'null'); if (o) return { ...fallback, ...o, ...(o.v === 2 ? {} : { level: fallback.level, v: 2 }) }; } catch (e) { }
     return { ...fallback };
   }
-  let stageLights = loadLights('studio', { color: '#ffffff', level: 1, night: false });
+  const LIGHT_DEFAULTS = { color: '#ffffff', level: 0.5, night: false, strips: 'all', v: 2 };
+  let stageLights = loadLights('studio', LIGHT_DEFAULTS);
   function stageLevel() { return stageLights.level * (stageLights.night ? 0.3 : 1); }
+  const NIGHT_TINT = new T.Color(0.8, 0.88, 1);
+  function stageColor() { const c = new T.Color(stageLights.color); return stageLights.night ? c.multiply(NIGHT_TINT) : c; }
   function applyStageLights() {
-    if (garageSet.setLights) garageSet.setLights({ color: stageLights.color, level: stageLevel(), night: !!stageLights.night, strips: stageLights.strips || 'all', finish: stageLights.finish || 'white', ceiling: stageLights.ceiling || 'plain' });
+    if (garageSet.setLights) garageSet.setLights({ color: '#' + stageColor().getHexString(), level: stageLevel(), night: !!stageLights.night, strips: stageLights.strips || 'all', finish: stageLights.finish || 'white', ceiling: stageLights.ceiling || 'plain' });
     applyLook();
     captureSoon();
   }
@@ -320,7 +356,7 @@ window.LiveryPaint3D = function (A) {
     return setsP || (setsP = new Promise((ok, no) => {
       if (window.LiverySets) { ok(); return; }
       const add = (src, next) => { const s = document.createElement('script'); s.src = src; s.onload = next; s.onerror = no; document.head.appendChild(s); };
-      add('RectAreaLightUniformsLib.js', () => add('sets.js', ok));
+      add('sets.js', ok);
     }).then(() => (sets = window.LiverySets(T, renderer, () => { render(); captureSoon(); }))).finally(() => { setsP = null; }));
   }
   const ROOM_KEY = 'showroom';
@@ -362,7 +398,7 @@ window.LiveryPaint3D = function (A) {
       garageSet.boxes = (garageSet.occ || []).map(o => new T.Box3().setFromObject(o));
       const l = garageSet.light || { x: 0, y: 4.6, z: 0 };
       overhead.position.set(garageSet.group.position.x + l.x, garageSet.group.position.y + l.y, garageSet.group.position.z + l.z);
-      overhead.target.position.copy(cam.target);
+      overhead.target.position.copy(carCenter);
       overhead.shadow.normalBias = radius * 0.005;
     }
     const groundSize = garageSet.group && garageSet.lift ? garageSet.top * 1.4 : radius * 8;
@@ -400,7 +436,7 @@ window.LiveryPaint3D = function (A) {
       setMirrors(null);
       garageSet.backdrop = null; garageSet.carLights = null; garageSet.beams = false; garageSet.reflectors = null; garageSet.cutouts = null; setScene.fog = null;
       garageSet.group = null; garageSet.glowing = false; garageSet.view = null; garageSet.lift = 0; garageSet.top = 0;
-      floorUni.clip.value = 0; floorUni.rough.value = 0; garageSet.floorBlur = 0; floorUni.gap.value.set(0, 0); garageSet.gap = null; garageSet.occ = null; garageSet.boxes = []; garageSet.room = null; garageSet.light = null; garageSet.panels = null; garageSet.filmic = false; garageSet.emitters = null; garageSet.blender = null; panelVisKey = '';
+      floorUni.clip.value = 0; floorUni.rough.value = 0; garageSet.floorBlur = 0; floorUni.gap.value.set(0, 0); garageSet.gap = null; garageSet.occ = null; garageSet.boxes = []; garageSet.room = null; garageSet.light = null; garageSet.panels = null; garageSet.filmic = false; garageSet.emitters = null; garageSet.blender = null; garageSet.pathLights = null; garageSet.pathCells = null; panelVisKey = '';
       floorUni.onSet.value = 0;
       overhead.visible = false;
       scene.environment = pmTarget ? pmTarget.texture : null;
@@ -412,7 +448,7 @@ window.LiveryPaint3D = function (A) {
     garageSet.failed = false;
     needSets().then(s => want === 'showroom' ? roomData().then(buf => s.build(want, buf)) : s.build(want)).then(r => {
       if (seq !== garageSet.seq || !r) return;
-      garageSet.group = r.group; garageSet.view = r.view; garageSet.occ = r.occluders || null; garageSet.room = r.room || null; garageSet.floor = r.floor || null; garageSet.light = r.light || null; garageSet.reflect = r.reflect; garageSet.sealed = !!r.sealed; garageSet.lift = r.lift || 0; garageSet.setLights = r.setLights || null; garageSet.top = r.top || 0; garageSet.gap = r.gap || null; garageSet.panels = r.panels && r.panels.length ? r.panels : null; garageSet.filmic = !!r.filmic; garageSet.emitters = r.emitters || null; garageSet.blender = r.blender || null;
+      garageSet.group = r.group; garageSet.view = r.view; garageSet.occ = r.occluders || null; garageSet.room = r.room || null; garageSet.floor = r.floor || null; garageSet.light = r.light || null; garageSet.reflect = r.reflect; garageSet.sealed = !!r.sealed; garageSet.lift = r.lift || 0; garageSet.setLights = r.setLights || null; garageSet.top = r.top || 0; garageSet.gap = r.gap || null; garageSet.panels = r.panels && r.panels.length ? r.panels : null; garageSet.filmic = !!r.filmic; garageSet.emitters = r.emitters || null; garageSet.blender = r.blender || null; garageSet.pathLights = r.pathLights || null; garageSet.pathCells = r.pathCells || null;
       spotDirect(false);
       setScene.add(r.group);
       garageSet.glowing = markGlow(r.group);
@@ -433,19 +469,11 @@ window.LiveryPaint3D = function (A) {
       garageSet.floorBlur = r.floorBlur || 0;
       garageSet.bloom = r.bloom || null;
       garageSet.exposure = r.exposure || null;
-      garageSet.moods = r.moods || {};
-      const first = garageSet.moods[r.defaultMood] || {};
-      const saved = (() => { try { return !!localStorage.getItem(lightsKey(want)); } catch (e) { return false; } })();
-      if (!saved && first.film !== undefined) {
-        film = first.film;
-        filmSlider.value = film;
-        try { localStorage.setItem('liveryshop-film', String(film)); } catch (e) { }
-      }
-      stageLights = loadLights(want, { color: first.color || '#ffffff', level: first.level || 1, night: !!first.night, strips: first.strips || 'all' });
+      stageLights = loadLights(want, LIGHT_DEFAULTS);
       garageSet.strips = r.strips || null;
       garageSet.finishes = r.finishes || null;
       garageSet.ceilings = r.ceilings || null;
-      moodOptions();
+      roomOptions();
       stageUI();
       floorUni.onSet.value = 1;
       placeSet();
@@ -459,9 +487,9 @@ window.LiveryPaint3D = function (A) {
     }).catch(() => { garageSet.failed = true; busyDone(); A.toast('That set could not be loaded.'); render(); });
   }
 
-  const cubeRT = new T.WebGLCubeRenderTarget(1024, { type: T.HalfFloatType });
+  const cubeRT = legacyTarget(new T.WebGLCubeRenderTarget(1024, { type: T.HalfFloatType }));
   const cubeCam = new T.CubeCamera(0.05, 500, cubeRT);
-  const eqRT = new T.WebGLRenderTarget(2048, 1024, { type: T.HalfFloatType });
+  const eqRT = RT(2048, 1024, { type: T.HalfFloatType });
   const eqScene = new T.Scene();
   const eqQuad = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({
     uniforms: { cube: { value: cubeRT.texture } }, depthTest: false, depthWrite: false,
@@ -470,7 +498,53 @@ window.LiveryPaint3D = function (A) {
   }));
   eqQuad.frustumCulled = false;
   eqScene.add(eqQuad);
-  let capT = 0, setEnv = null;
+  let capT = 0, capFirst = 0;
+  const envMix = { from: null, to: null, shown: null, cube: null, pm: null, t: 1, at: 0, q: false };
+  const ENV_FADE = 0.45;
+  const envMixMat = new T.ShaderMaterial({
+    uniforms: { a: { value: null }, b: { value: null }, k: { value: 0 } }, depthTest: false, depthWrite: false, blending: T.NoBlending,
+    vertexShader: 'varying vec2 vU;void main(){vU=uv;gl_Position=vec4(position.xy,0.0,1.0);}',
+    fragmentShader: 'uniform sampler2D a;uniform sampler2D b;uniform float k;varying vec2 vU;void main(){gl_FragColor=mix(texture2D(a,vU),texture2D(b,vU),k);}'
+  });
+  function envTarget() { return RT(eqRT.width, eqRT.height, { type: T.HalfFloatType, depthBuffer: false }); }
+  function envBlend(a, b, k, out) {
+    const keep = renderer.getRenderTarget();
+    envMixMat.uniforms.a.value = a.texture; envMixMat.uniforms.b.value = b.texture; envMixMat.uniforms.k.value = k;
+    quadPass(envMixMat, out);
+    renderer.setRenderTarget(keep);
+  }
+  function envPublish() {
+    const keep = renderer.getRenderTarget();
+    envMix.pm = envMix.pm || new T.PMREMGenerator(renderer);
+    envMix.cube = envMix.pm.fromEquirectangular(envMix.shown.texture, envMix.cube);
+    renderer.setRenderTarget(keep);
+    return envMix.cube.texture;
+  }
+  function envFadeTick(t) {
+    envMix.q = false;
+    if (!envMix.to || !envMix.from) return;
+    const dt = envMix.at ? (t - envMix.at) / 1000 : 0;
+    envMix.at = t;
+    envMix.t = Math.min(1, envMix.t + dt / ENV_FADE);
+    const k = envMix.t * envMix.t * (3 - 2 * envMix.t);
+    envBlend(envMix.from, envMix.to, k, envMix.shown);
+    envPublish();
+    camRender();
+    if (envMix.t < 1) { envMix.q = true; requestAnimationFrame(envFadeTick); }
+  }
+  function showSetEnv(eq, fade) {
+    if (!envMix.shown) { envMix.from = envTarget(); envMix.to = envTarget(); envMix.shown = envTarget(); fade = false; }
+    if (fade) envBlend(envMix.shown, envMix.shown, 0, envMix.from);
+    envBlend(eq, eq, 1, envMix.to);
+    if (fade) {
+      envMix.t = 0; envMix.at = 0;
+      if (!envMix.q) { envMix.q = true; requestAnimationFrame(envFadeTick); }
+    } else {
+      envMix.t = 1;
+      envBlend(envMix.to, envMix.to, 1, envMix.shown);
+    }
+    return envPublish();
+  }
   const pxU = { pxC: { value: new T.Vector3() }, pxR: { value: 1 }, pxH: { value: 1 }, pxP: { value: new T.Vector3() } };
   function pxPatch(m) {
     if (!m || m.userData.px) return;
@@ -484,16 +558,21 @@ window.LiveryPaint3D = function (A) {
         + 'vec3 pxDir(vec3 d){vec3 o=vPxW-pxC;float a=dot(d.xz,d.xz),b=dot(o.xz,d.xz),c=dot(o.xz,o.xz)-pxR*pxR;float t=a>1e-6?(-b+sqrt(max(0.0,b*b-a*c)))/a:1e4;'
         + 'if(d.y>1e-4)t=min(t,(pxH-o.y)/d.y);else if(d.y<-1e-4)t=min(t,(-o.y)/d.y);t=max(t,0.0);return normalize(vPxW+d*t-pxP);}')
         .replace('envmap_physical_pars_fragment>', 'envmap_physical_pars_fragment>');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <envmap_physical_pars_fragment>', T.ShaderChunk.envmap_physical_pars_fragment.replace('reflectVec = inverseTransformDirection( reflectVec, viewMatrix );', 'reflectVec = pxDir( inverseTransformDirection( reflectVec, viewMatrix ) );'));
+      sh.fragmentShader = sh.fragmentShader.replace('#include <envmap_physical_pars_fragment>', T.ShaderChunk.envmap_physical_pars_fragment.replace('reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );', 'reflectVec = pxDir( transformDirectionByInverseViewMatrix( reflectVec, viewMatrix ) );'));
     };
     m.customProgramCacheKey = () => (prevKey ? prevKey.call(m) : '') + 'px';
     m.needsUpdate = true;
   }
-  function captureSoon() { clearTimeout(capT); capT = setTimeout(captureEnv, 300); }
-  function captureEnv() {
+  function captureSoon() {
+    const now = performance.now();
+    if (!capT) capFirst = now;
+    clearTimeout(capT);
+    capT = setTimeout(() => { capT = 0; captureEnv(true); }, Math.max(0, Math.min(200, capFirst + 450 - now)));
+  }
+  function captureEnv(fade) {
     if (!garageSet.group || !model) return;
     if (warming || warmedFor !== model) { captureSoon(); return; }
-    clearTimeout(capT);
+    clearTimeout(capT); capT = 0;
     for (const o of garageSet.occ || []) setOccShown(o, 1);
     cubeCam.position.set(floorUni.center.value.x, ground.position.y + radius * 0.35, floorUni.center.value.y);
     if (garageSet.bounds) {
@@ -529,10 +608,10 @@ window.LiveryPaint3D = function (A) {
       r = next;
     }
     renderer.shadowMap.autoUpdate = keepAuto;
-    if (setEnv) setEnv.dispose();
-    setEnv = r;
-    scene.environment = r.texture;
-    for (const m of reflectors) { m.envMap = r.texture; m.envMapIntensity = m.userData.envK || 1; m.needsUpdate = true; }
+    if (r) r.dispose();
+    const env = showSetEnv(eqRT, !!fade && envReady);
+    scene.environment = env;
+    for (const m of reflectors) { if (m.envMap !== env) m.needsUpdate = true; m.envMap = env; m.envMapIntensity = m.userData.envK || 1; }
     envReady = true;
     clearView();
     bakeOcclusion();
@@ -545,7 +624,7 @@ window.LiveryPaint3D = function (A) {
   const occDepthVS = 'uniform vec3 oc;uniform float orad;uniform vec3 od;varying vec2 vU;\n' + occGLSL
     + 'void main(){vU=uv;vec3 p=(modelMatrix*vec4(position,1.0)).xyz-oc;vec3 r=occRight(od),u=cross(od,r);gl_Position=vec4(dot(p,r)/orad,dot(p,u)/orad,-dot(p,od)/orad,1.0);}';
   const occDepthMat = new T.ShaderMaterial({ uniforms: occDU, side: T.DoubleSide, vertexShader: occDepthVS, fragmentShader: '#include <packing>\nvarying vec2 vU;void main(){gl_FragColor=packDepthToRGBA(gl_FragCoord.z);}' });
-  const occLumRT = new T.WebGLRenderTarget(OCC_N, 1, { type: T.HalfFloatType, minFilter: T.NearestFilter, magFilter: T.NearestFilter, depthBuffer: false });
+  const occLumRT = RT(OCC_N, 1, { type: T.HalfFloatType, minFilter: T.NearestFilter, magFilter: T.NearestFilter, depthBuffer: false });
   const occLumScene = new T.Scene();
   const occLumQuad = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({
     uniforms: { eq: { value: eqRT.texture } }, depthTest: false, depthWrite: false,
@@ -563,12 +642,12 @@ window.LiveryPaint3D = function (A) {
     + 'vec2 uv=vec2((mod(i,' + OCC_COLS + '.0)+xy.x)/' + OCC_COLS + '.0,(floor(i/' + OCC_COLS + '.0)+xy.y)/' + (OCC_N / OCC_COLS) + '.0);return unpackRGBAToDepth(texture2D(atl,uv))<t-0.003?0.0:1.0;}\n'
     + 'float occL(float i){return texture2D(lum,vec2((i+0.5)/' + OCC_N + '.0,0.5)).r;}\n';
   const OCC_FLOOR = 1024;
-  const occFloorRT = new T.WebGLRenderTarget(OCC_FLOOR, OCC_FLOOR, { depthBuffer: false });
-  const occFloorTmp = new T.WebGLRenderTarget(OCC_FLOOR, OCC_FLOOR, { depthBuffer: false });
+  const occFloorRT = RT(OCC_FLOOR, OCC_FLOOR, { depthBuffer: false });
+  const occFloorTmp = RT(OCC_FLOOR, OCC_FLOOR, { depthBuffer: false });
   const PANEL_NX = 12, PANEL_NZ = 8, PANEL_MASK = 1024, PANEL_SHARE = 0.5;
-  const panelVisRT = new T.WebGLRenderTarget(OCC_FLOOR, OCC_FLOOR, { depthBuffer: false });
-  const panelAccRT = new T.WebGLRenderTarget(OCC_FLOOR, OCC_FLOOR, { depthBuffer: false, type: T.HalfFloatType });
-  const panelMaskRT = new T.WebGLRenderTarget(PANEL_MASK, PANEL_MASK);
+  const panelVisRT = RT(OCC_FLOOR, OCC_FLOOR, { depthBuffer: false });
+  const panelAccRT = RT(OCC_FLOOR, OCC_FLOOR, { depthBuffer: false, type: T.HalfFloatType });
+  const panelMaskRT = RT(PANEL_MASK, PANEL_MASK);
   const panelCam = new T.PerspectiveCamera(60, 1, 0.05, 50);
   const panelUni = { oc: occDU.oc, sw: { value: 1 }, fy: { value: 0 }, fspan: { value: 1 }, lp: { value: new T.Vector3() }, vp: { value: new T.Matrix4() }, mask: { value: panelMaskRT.texture } };
   const panelAccMat = new T.ShaderMaterial({
@@ -698,7 +777,7 @@ window.LiveryPaint3D = function (A) {
       Object.assign(sh.uniforms, floorVisU, { floorVisOn: occUni });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vFloorW;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvFloorW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFloorW;uniform sampler2D floorVisMap, panelVisMap;uniform float floorVisSpan, floorVisOn;uniform vec3 floorVisOc, carC, carH;')
-        .replace('#include <lights_fragment_begin>', 'vec2 fvUv = (vFloorW.xz - floorVisOc.xz) / floorVisSpan + 0.5;\nbool fvOut = fvUv.x < 0.0 || fvUv.y < 0.0 || fvUv.x > 1.0 || fvUv.y > 1.0;\nfloat fvOn = floorVisOn * smoothstep( 0.9, 0.99, inverseTransformDirection( normal, viewMatrix ).y );\nfloat floorVis = mix(1.0, fvOut ? 1.0 : texture2D( floorVisMap, fvUv ).r, fvOn);\nfloat panelVis = mix(1.0, fvOut ? 1.0 : texture2D( panelVisMap, fvUv ).r, fvOn);\n#include <lights_fragment_begin>')
+        .replace('#include <lights_fragment_begin>', 'vec2 fvUv = (vFloorW.xz - floorVisOc.xz) / floorVisSpan + 0.5;\nbool fvOut = fvUv.x < 0.0 || fvUv.y < 0.0 || fvUv.x > 1.0 || fvUv.y > 1.0;\nfloat fvOn = floorVisOn * smoothstep( 0.9, 0.99, inverseTransformDirection( normal, viewMatrix ).y ) * smoothstep( 0.0, 0.2, min( min( fvUv.x, fvUv.y ), min( 1.0 - fvUv.x, 1.0 - fvUv.y ) ) );\nfloat floorVis = mix(1.0, fvOut ? 1.0 : texture2D( floorVisMap, fvUv ).r, fvOn);\nfloat panelVis = mix(1.0, fvOut ? 1.0 : texture2D( panelVisMap, fvUv ).r, fvOn);\n#include <lights_fragment_begin>')
         .replace('#include <lights_fragment_maps>', m.userData.floorVisOwn ? '#include <lights_fragment_maps>' : '#include <lights_fragment_maps>\n#if defined( RE_IndirectDiffuse )\nirradiance *= floorVis;\niblIrradiance *= floorVis;\n#endif');
     };
     m.customProgramCacheKey = () => (prevKey ? prevKey.call(m) : '') + 'floorVis';
@@ -743,7 +822,7 @@ window.LiveryPaint3D = function (A) {
       box.getCenter(occDU.oc.value);
       box.getCenter(floorVisU.carC.value); box.getSize(floorVisU.carH.value).multiplyScalar(0.5);
       occDU.orad.value = box.getSize(new T.Vector3()).length() / 2 * 1.02 || 1;
-      if (!occAtlas) occAtlas = new T.WebGLRenderTarget(OCC_COLS * OCC_TILE, OCC_N / OCC_COLS * OCC_TILE, { minFilter: T.NearestFilter, magFilter: T.NearestFilter });
+      if (!occAtlas) occAtlas = RT(OCC_COLS * OCC_TILE, OCC_N / OCC_COLS * OCC_TILE, { minFilter: T.NearestFilter, magFilter: T.NearestFilter });
       const keepSet = new Set(solid), hidden = [];
       scene.traverse(o => { if ((o.isMesh || o.isPoints || o.isLine || o.isSprite) && o.visible && !keepSet.has(o)) { o.visible = false; hidden.push(o); } });
       const keep = solid.map(m => [m, m.material, m.frustumCulled]);
@@ -809,7 +888,7 @@ window.LiveryPaint3D = function (A) {
     }
     const h = Math.max(1, Math.ceil(total / OCC_W));
     for (const part of parts) part[3].uniforms.osz.value.set(OCC_W, h);
-    const out = new T.WebGLRenderTarget(OCC_W, h, { minFilter: T.NearestFilter, magFilter: T.NearestFilter, depthBuffer: false });
+    const out = RT(OCC_W, h, { minFilter: T.NearestFilter, magFilter: T.NearestFilter, depthBuffer: false });
     renderer.setRenderTarget(out);
     renderer.setClearColor(0xffffff, 1);
     renderer.clear();
@@ -831,7 +910,7 @@ window.LiveryPaint3D = function (A) {
     occModel = model;
   }
   function placeFloor() {
-    floor.position.set(cam.target.x, floorY() + (garageSet.group ? 0.003 : -0.001), cam.target.z);
+    floor.position.set(carCenter.x, floorY() + (garageSet.group ? 0.003 : -0.001), carCenter.z);
     floor.scale.set(radius * 20, radius * 20, 1);
     floorUni.size.value = radius;
   }
@@ -849,31 +928,36 @@ window.LiveryPaint3D = function (A) {
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D planeMirror, pmL1, pmL2;uniform vec2 planeMirrorRes, pmEdge;uniform vec3 pmNormal;uniform float pmGain, planeMirrorBlur, pmNear, pmFar, pmFacing, pmOff;varying vec2 vPmUv;')
         .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n#if defined( RE_IndirectSpecular )\n{ vec3 pmEnv = radiance; vec2 pmUv = gl_FragCoord.xy / planeMirrorRes;\n'
           + 'vec3 pm0 = texture2D( planeMirror, pmUv ).rgb;\n'
+          + 'float pmGap = 0.0;\n'
           + 'if ( planeMirrorBlur > 0.0 ) {\n'
           + 'vec4 pmP = texture2D( pmL1, pmUv );\n'
           + 'float pmS = vViewPosition.z;\n'
           + 'float pmR = pmP.a;\n'
+          + 'pmGap = max( pmR - pmS, 0.0 );\n'
           + 'float pmLv = clamp( max( pmR - pmS, 0.0 ) / max( pmR, 0.001 ) * planeMirrorBlur, 0.0, 3.0 ) * 0.6667;\n'
           + 'vec3 pm1 = pmP.rgb, pm2 = texture2D( pmL2, pmUv ).rgb;\n'
           + 'radiance = pmLv < 1.0 ? mix( pm0, pm1, pmLv ) : mix( pm1, pm2, pmLv - 1.0 );\n'
           + '} else radiance = pm0;\n'
+          + '#ifdef FLOOR_VIS\n'
+          + 'radiance *= mix( 1.0, floorVis * floorVis, smoothstep( 0.35, 0.9, pmGap ) );\n'
+          + '#endif\n'
           + 'vec2 pmB = min( vPmUv, 1.0 - vPmUv );\n'
           + 'float pmK = ( pmEdge.x > 0.0 ? smoothstep( 0.0, pmEdge.x, pmB.x ) : 1.0 ) * ( pmEdge.y > 0.0 ? smoothstep( 0.0, pmEdge.y, pmB.y ) : 1.0 );\n'
           + 'if ( pmFacing > 0.5 ) pmK *= smoothstep( 0.7071, 0.9995, dot( inverseTransformDirection( normal, viewMatrix ), pmNormal ) );\n'
           + 'radiance = mix( pmEnv, radiance, pmK * ( 1.0 - pmOff ) ) * pmGain; }\n#endif')
         .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular = vec3( 0.0 );');
     };
-    m.customProgramCacheKey = () => (prevKey ? prevKey.call(m) : '') + 'planeMirror6';
+    m.customProgramCacheKey = () => (prevKey ? prevKey.call(m) : '') + 'planeMirror7';
     m.needsUpdate = true;
   }
   function setMirrors(list) {
     for (const pm of planeMirrors) for (const t of [pm.rt, pm.pk, ...pm.lv, ...pm.tmp]) t.dispose();
     planeMirrors = (list || []).map(d => {
       const half = { type: T.HalfFloatType };
-      const rt = new T.WebGLRenderTarget(1, 1, half);
+      const rt = RT(1, 1, half);
       rt.depthTexture = new T.DepthTexture(1, 1);
       rt.depthTexture.type = T.UnsignedIntType;
-      const lv = [0, 1, 2].map(() => new T.WebGLRenderTarget(1, 1, half)), tmp = [0, 1, 2].map(() => new T.WebGLRenderTarget(1, 1, half)), pk = new T.WebGLRenderTarget(1, 1, half);
+      const lv = [0, 1, 2].map(() => RT(1, 1, half)), tmp = [0, 1, 2].map(() => RT(1, 1, half)), pk = RT(1, 1, half);
       const u = { planeMirror: { value: rt.texture }, pmL1: { value: pk.texture }, pmL2: { value: lv[2].texture },
         planeMirrorRes: { value: new T.Vector2(1, 1) }, planeMirrorBlur: { value: 0 }, pmNear: { value: 0.1 }, pmFar: { value: 100 }, pmEdge: { value: new T.Vector2().fromArray(d.edge || [0, 0]) }, pmNormal: { value: new T.Vector3().fromArray(d.normal).normalize() }, pmFacing: { value: d.facing ? 1 : 0 }, pmOff: mirrorOff, pmGain: d.gain || { value: 1 } };
       mirrorPatch(d.mat, u);
@@ -902,7 +986,6 @@ window.LiveryPaint3D = function (A) {
     const o = garageSet.group.position, cpos = camera.position;
     const keepAuto = camera.matrixAutoUpdate;
     mirrorKeep.copy(camera.matrix);
-    const st = renderer.state, setMat = st.setMaterial;
     const keepShadows = renderer.shadowMap.autoUpdate, keepTone = renderer.toneMapping;
     renderer.shadowMap.autoUpdate = false;
     renderer.toneMapping = T.NoToneMapping;
@@ -931,7 +1014,6 @@ window.LiveryPaint3D = function (A) {
         camera.updateMatrixWorld(true);
         const keepVis = pm.mesh.visible, keepClip = renderer.clippingPlanes;
         if (pm.clip) { mirrorClip.normal.copy(n); mirrorClip.constant = -(d + 0.002); renderer.clippingPlanes = [mirrorClip]; } else pm.mesh.visible = false;
-        st.setMaterial = (m, cw) => setMat.call(st, m, !cw);
         try {
           renderer.setRenderTarget(pm.rt);
           renderer.autoClear = false;
@@ -943,7 +1025,6 @@ window.LiveryPaint3D = function (A) {
         } finally {
           mirrorOff.value = 0;
           if (garageSet.mirrorGlow) garageSet.mirrorGlow.value = 1;
-          st.setMaterial = setMat;
           pm.mesh.visible = keepVis;
           renderer.clippingPlanes = keepClip;
           camera.matrix.copy(mirrorKeep);
@@ -955,7 +1036,6 @@ window.LiveryPaint3D = function (A) {
     } finally {
       renderer.autoClear = true;
       renderer.shadowMap.autoUpdate = keepShadows;
-      st.setMaterial = setMat;
       renderer.toneMapping = keepTone;
       camera.matrix.copy(mirrorKeep);
       camera.matrixAutoUpdate = keepAuto;
@@ -1007,7 +1087,7 @@ window.LiveryPaint3D = function (A) {
     if (seq !== envSeq) return;
     const t = new T.DataTexture(src.data, src.w, src.h, T.RGBAFormat, T.HalfFloatType);
     t.mapping = T.EquirectangularReflectionMapping;
-    t.encoding = T.LinearEncoding;
+    t.colorSpace = T.LinearSRGBColorSpace;
     t.minFilter = t.magFilter = T.LinearFilter;
     t.generateMipmaps = false;
     t.wrapS = T.RepeatWrapping;
@@ -1024,7 +1104,7 @@ window.LiveryPaint3D = function (A) {
     render();
   }
   function aimLights() {
-    const c = cam.target, a = look.az * Math.PI / 180, e = look.el * Math.PI / 180, d = radius * 3;
+    const c = carCenter, a = look.az * Math.PI / 180, e = look.el * Math.PI / 180, d = radius * 3;
     sun.position.set(c.x + Math.cos(e) * Math.sin(a) * d, c.y + Math.sin(e) * d, c.z + Math.cos(e) * Math.cos(a) * d);
     sun.target.position.copy(c);
     fill.position.set(c.x - Math.sin(a) * d, c.y + d * 0.3, c.z - Math.cos(a) * d);
@@ -1042,7 +1122,7 @@ window.LiveryPaint3D = function (A) {
     const inside = !!garageSet.group, door = inside ? (garageSet.sealed ? 0 : doorLight()) : 1;
     hemi.intensity = inside ? (garageSet.sealed ? 0 : look.hemi * 0.3 + 0.12) : look.hemi;
     overhead.intensity = 0.5 * (inside && garageSet.sealed ? stageLevel() : 1);
-    overhead.color.set(inside && garageSet.sealed ? stageLights.color : '#ffffff').lerp(new T.Color(1, 1, 1), 0.5); hemi.color.set(look.skyCol); hemi.groundColor.set(look.groundCol || '#3a3634');
+    overhead.color.set(inside && garageSet.sealed ? stageColor() : '#ffffff').lerp(new T.Color(1, 1, 1), 0.5); hemi.color.set(look.skyCol); hemi.groundColor.set(look.groundCol || '#3a3634');
     sun.intensity = look.sun * door; sun.color.set(look.sunCol);
     fill.intensity = garageSet.group && garageSet.sealed ? 0 : look.fill;
     const k = envSig(look);
@@ -1059,6 +1139,7 @@ window.LiveryPaint3D = function (A) {
     const mats = [bodyMat, ground.material, ...meshes.map(o => o.userData.keep || o.material), ...meshes.map(o => o.userData.orig)];
     const refl = garageSet.group && garageSet.filmic ? 1 : look.refl;
     for (const m of mats) if (m && 'envMapIntensity' in m) m.envMapIntensity = refl;
+    scene.environmentIntensity = refl;
     if (tone !== toneKey) {
       toneKey = tone;
       for (const m of mats) if (m) m.needsUpdate = true;
@@ -1085,19 +1166,19 @@ window.LiveryPaint3D = function (A) {
   const tc = document.createElement('canvas'), tx = tc.getContext('2d');
   const tex = new T.CanvasTexture(tc);
   tex.flipY = false;
-  tex.encoding = T.sRGBEncoding;
+  tex.colorSpace = T.SRGBColorSpace;
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   const bodyMat = new T.MeshPhysicalMaterial({ map: tex, side: T.DoubleSide, clearcoatRoughness: 0.06 });
   const bodyGlassU = { bodyGlassMap: { value: null }, bodyGlassOn: { value: 0 } };
   bodyMat.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, bodyGlassU);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D bodyGlassMap;uniform float bodyGlassOn;')
-      .replace('#include <tonemapping_fragment>', 'if ( bodyGlassOn > 0.5 && texture2D( bodyGlassMap, vUv ).a < 0.5 ) discard;\n#include <tonemapping_fragment>');
+      .replace('#include <tonemapping_fragment>', 'if ( bodyGlassOn > 0.5 && texture2D( bodyGlassMap, vMapUv ).a < 0.5 ) discard;\n#include <tonemapping_fragment>');
   };
   bodyMat.customProgramCacheKey = () => 'bodyGlass3';
   let glassOverlays = [];
 
-  const pickRT = new T.WebGLRenderTarget(1, 1);
+  const pickRT = RT(1, 1);
   const pickBody = new T.ShaderMaterial({
     side: T.DoubleSide, blending: T.NoBlending,
     vertexShader: 'varying vec2 vU;void main(){vU=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
@@ -1110,14 +1191,38 @@ window.LiveryPaint3D = function (A) {
   });
 
   let on = false, model = null, meshes = [], W = 0, H = 0, dpr = 1, pickDirty = true, renderQ = false, texDirty = true;
-  const cam = { yaw: 0.75, pitch: 0.28, dist: 8, target: new T.Vector3() };
+  const cam = { yaw: 0.75, pitch: 0.28, dist: 8, target: new T.Vector3(), free: false };
+  const carCenter = new T.Vector3(), carBox = new T.Box3(), boxCorner = new T.Vector3();
   let radius = 3, drag = null, hover = null, lastDoc = null, scaleT = null;
 
   function roomHome() { return garageSet.group && garageSet.room && garageSet.room.r ? garageSet.room.r * 1.3 : 0; }
-  function roomReach(dir, want) {
+  function keepInRoom(v) {
+    const room = garageSet.room;
+    if (!room || !garageSet.group) {
+      v.y = Math.max(v.y, floorY() + radius * 0.04);
+      const off = v.clone().sub(carCenter), far = radius * 10;
+      if (off.length() > far) v.copy(carCenter).addScaledVector(off.normalize(), far);
+      return v;
+    }
+    const o = garageSet.group.position, m = 0.15, c = Math.cos(room.yaw || 0), s = Math.sin(room.yaw || 0);
+    let x = v.x - o.x, y = v.y - o.y, z = v.z - o.z;
+    const lx = x * c - z * s, lz = x * s + z * c;
+    x = lx; z = lz;
+    if (room.r) {
+      const h = Math.hypot(x, z), r = Math.max(0, room.r - m);
+      if (h > r) { x *= r / h; z *= r / h; }
+    } else {
+      x = Math.max(room.x0 + m, Math.min(room.x1 - m, x));
+      z = Math.max(room.z0 + m, Math.min(room.z1 - m, z));
+    }
+    y = Math.max(0.2 + m, Math.min(room.y1 - m, y));
+    v.set(o.x + x * c + z * s, o.y + y, o.z - x * s + z * c);
+    return v;
+  }
+  function roomReach(dir, want, from) {
     const room = garageSet.room;
     if (!room || !garageSet.group) return want;
-    const o = garageSet.group.position, p = [cam.target.x - o.x, cam.target.y - o.y, cam.target.z - o.z], d = [dir.x, dir.y, dir.z];
+    const at = from || cam.target, o = garageSet.group.position, p = [at.x - o.x, at.y - o.y, at.z - o.z], d = [dir.x, dir.y, dir.z];
     if (room.yaw) {
       const c = Math.cos(room.yaw), s = Math.sin(room.yaw);
       for (const v of [p, d]) { const x = v[0], z = v[2]; v[0] = x * c - z * s; v[2] = x * s + z * c; }
@@ -1135,42 +1240,75 @@ window.LiveryPaint3D = function (A) {
         else if (d[i] < -1e-6) t = Math.min(t, (lo[i] - p[i]) / d[i]);
       }
     }
-    return Math.max(radius * 0.3, t);
+    return Math.max(Math.min(want, cam.free ? 0.02 : radius * 0.3), t);
   }
-  const shown = { yaw: 0, pitch: 0, dist: 1, init: false };
+  const shown = { yaw: 0, pitch: 0, dist: 1, init: false, at: new T.Vector3() };
   let easeQ = false, spin = false, easeT = 0, homeDist = 8;
+  const homeTarget = new T.Vector3();
+  const fly = { keys: new Set(), fast: false, speed: 1, vel: new T.Vector3(), want: new T.Vector3() };
+  const FLY_KEYS = { KeyW: [0, 0, 1], KeyS: [0, 0, -1], KeyA: [-1, 0, 0], KeyD: [1, 0, 0], KeyE: [0, 1, 0], KeyQ: [0, -1, 0] };
+  function homeView() { return garageSet.view || { yaw: 0.75, pitch: 0.28 }; }
+  function viewDir(yaw, pitch) { const cy = Math.cos(pitch); return new T.Vector3(cy * Math.sin(yaw), Math.sin(pitch), cy * Math.cos(yaw)); }
+  function recenter() {
+    if (!model) return;
+    const v = homeView();
+    cam.free = false;
+    cam.yaw = shown.yaw + turn(shown.yaw, v.yaw); cam.pitch = v.pitch; cam.dist = homeDist;
+    cam.target.copy(homeTarget);
+    place();
+  }
   function turn(a, b) { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return d; }
-  function settled() { return Math.abs(turn(shown.yaw, cam.yaw)) < 1e-4 && Math.abs(cam.pitch - shown.pitch) < 1e-4 && Math.abs(cam.dist - shown.dist) < cam.dist * 1e-4; }
+  function settled() { return shown.at.distanceTo(cam.target) < radius * 1e-4 && Math.abs(turn(shown.yaw, cam.yaw)) < 1e-4 && Math.abs(cam.pitch - shown.pitch) < 1e-4 && Math.abs(cam.dist - shown.dist) < cam.dist * 1e-4; }
+  function snapShown() { shown.yaw = cam.yaw; shown.pitch = cam.pitch; shown.dist = cam.dist; shown.at.copy(cam.target); }
+  function flying() { return fly.keys.size > 0 || fly.vel.lengthSq() > 1e-8; }
+  function flyStep(dt) {
+    fly.want.set(0, 0, 0);
+    if (fly.keys.size) {
+      const right = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), ahead = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 2).negate();
+      for (const k of fly.keys) { const v = FLY_KEYS[k]; fly.want.addScaledVector(right, v[0]).addScaledVector(ahead, v[2]); fly.want.y += v[1]; }
+      if (fly.want.lengthSq() > 1e-9) fly.want.normalize().multiplyScalar(radius * 0.6 * fly.speed * (fly.fast ? 3 : 1));
+    }
+    fly.vel.lerp(fly.want, 1 - Math.pow(0.0002, dt));
+    if (!fly.keys.size && fly.vel.lengthSq() < radius * radius * 1e-6) { fly.vel.set(0, 0, 0); return; }
+    keepInRoom(cam.target.addScaledVector(fly.vel, dt));
+    if (!drag) shown.at.copy(cam.target);
+  }
+  function kick() { if (!easeQ) { easeQ = true; easeT = 0; requestAnimationFrame(easeTick); } }
   function easeTick(t) {
     easeQ = false;
     if (!on) return;
     const dt = Math.min(0.05, easeT ? (t - easeT) / 1000 : 0.016);
     easeT = t;
     if (spin && !drag) cam.yaw += dt * 0.25;
-    if (drag) { shown.yaw = cam.yaw; shown.pitch = cam.pitch; shown.dist = cam.dist; }
+    if (flying()) flyStep(dt);
+    if (drag) snapShown();
     else {
       const k = 1 - Math.pow(0.0015, dt);
+      shown.at.lerp(cam.target, k);
       shown.yaw += turn(shown.yaw, cam.yaw) * k; shown.pitch += (cam.pitch - shown.pitch) * k; shown.dist += (cam.dist - shown.dist) * k;
-      if (settled()) { shown.yaw = cam.yaw; shown.pitch = cam.pitch; shown.dist = cam.dist; }
+      if (settled()) snapShown();
     }
     setCamera();
-    if (spin || !settled()) { easeQ = true; requestAnimationFrame(easeTick); } else easeT = 0;
+    if (spin || flying() || !settled()) { easeQ = true; requestAnimationFrame(easeTick); } else easeT = 0;
   }
   function place() {
-    if (garageSet.group) cam.pitch = Math.max(0.03, cam.pitch);
-    else cam.pitch = Math.max(cam.pitch,Math.asin(Math.max(-1, Math.min(1, (floorY() + radius * 0.04 - cam.target.y) / Math.max(cam.dist, 1e-6)))));
-    if (drag || !shown.init) { shown.yaw = cam.yaw; shown.pitch = cam.pitch; shown.dist = cam.dist; shown.init = true; }
-    else if (!settled()) { if (!easeQ) { easeQ = true; requestAnimationFrame(easeTick); } return; }
+    cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch));
+    cam.pitch = Math.max(cam.pitch, Math.asin(Math.max(-1, Math.min(1, (floorY() + radius * 0.04 - cam.target.y) / Math.max(cam.dist, 1e-6)))));
+    if (drag || !shown.init) { snapShown(); shown.init = true; }
+    else if (!settled()) { kick(); return; }
     setCamera();
   }
   function setCamera() {
-    const cy = Math.cos(shown.pitch), dir = new T.Vector3(cy * Math.sin(shown.yaw), Math.sin(shown.pitch), cy * Math.cos(shown.yaw));
-    const reach = roomReach(dir, shown.dist);
-    camera.position.copy(cam.target).addScaledVector(dir, reach);
+    const dir = viewDir(shown.yaw, shown.pitch);
+    const reach = roomReach(dir, shown.dist, shown.at);
+    camera.position.copy(shown.at).addScaledVector(dir, reach);
     if (!garageSet.group) camera.position.y = Math.max(camera.position.y, floorY() + radius * 0.04);
-    camera.fov = reach < shown.dist - 1e-3 ? Math.min(MAX_FOV, Math.atan(Math.tan(baseFov * Math.PI / 360) * shown.dist / reach) * 360 / Math.PI) : baseFov;
-    camera.lookAt(cam.target);
-    camera.near = Math.max(0.001, shown.dist / 200);
+    const lens = look.fov || baseFov, lensTan = Math.tan(lens * Math.PI / 360), widest = Math.tan(MAX_FOV * Math.PI / 360) / Math.tan(baseFov * Math.PI / 360);
+    camera.fov = cam.free ? cam.free : reach < shown.dist - 1e-3 ? Math.min(WIDEST_FOV, Math.atan(lensTan * Math.min(widest, shown.dist / reach)) * 360 / Math.PI) : lens;
+    camera.lookAt(shown.at);
+    camLight.position.copy(camera.position).addScaledVector(camera.up, radius * 0.03);
+    camLight.distance = radius * 2.5;
+    camera.near = Math.max(0.005, Math.min(shown.dist / 200, radius * 0.004));
     camera.far = Math.max(shown.dist * 20 + radius * 4, radius * 48);
     camera.updateProjectionMatrix();
     clearView();
@@ -1183,11 +1321,14 @@ window.LiveryPaint3D = function (A) {
     shadowsDirty = true;
     const box = new T.Box3().setFromObject(model), size = box.getSize(new T.Vector3());
     radius = size.length() / 2 || 1;
+    carBox.copy(box);
     box.getCenter(cam.target);
+    carCenter.copy(cam.target);
+    homeTarget.copy(cam.target); cam.free = false;
     const vh = baseFov * Math.PI / 360, hh = Math.atan(Math.tan(vh) * (camera.aspect || 1));
     cam.dist = homeDist = Math.max(radius / Math.sin(Math.min(vh, hh)) * 0.92, roomHome());
     shown.init = false;
-    cam.yaw = garageSet.view ? garageSet.view.yaw : 0.75; cam.pitch = garageSet.view ? garageSet.view.pitch : 0.28;
+    cam.yaw = homeView().yaw; cam.pitch = homeView().pitch;
     ground.position.set(cam.target.x, box.min.y + 0.002, cam.target.z);
     ground.scale.set(radius * 8, radius * 8, 1);
     aimLights();
@@ -1199,6 +1340,7 @@ window.LiveryPaint3D = function (A) {
   function resize() {
     const r = wrap.getBoundingClientRect();
     W = r.width; H = r.height; dpr = devicePixelRatio || 1;
+    if (fast3d) dpr = Math.min(dpr, 1) * 0.75;
     if (!W || !H) return;
     renderer.setPixelRatio(dpr);
     renderer.setSize(W, H, false);
@@ -1213,9 +1355,8 @@ window.LiveryPaint3D = function (A) {
   }
   new ResizeObserver(() => { if (on) resize(); }).observe(wrap);
 
-  const lightColor = wrap.querySelector('.v3lc'), lightLevel = wrap.querySelector('.v3lb'), nightBtn = wrap.querySelector('[data-v3=night]'), moodSel = wrap.querySelector('.v3mood'), stripSel = wrap.querySelector('.v3strip'), roomSel = wrap.querySelector('.v3room'), ceilSel = wrap.querySelector('.v3ceil');
-  function moodOptions() {
-    moodSel.innerHTML = Object.entries(garageSet.moods || {}).map(([k, m]) => '<option value="' + k + '">' + m.name + '</option>').join('') + '<option value="custom">Custom</option>';
+  const lightColor = wrap.querySelector('.v3lc'), lightLevel = wrap.querySelector('.v3lb'), nightBtn = wrap.querySelector('[data-v3=night]'), stripSel = wrap.querySelector('.v3strip'), roomSel = wrap.querySelector('.v3room'), ceilSel = wrap.querySelector('.v3ceil');
+  function roomOptions() {
     stripSel.innerHTML = Object.entries(garageSet.strips || {}).map(([k, n]) => '<option value="' + k + '">' + n + '</option>').join('');
     stripSel.parentElement.classList.toggle('hidden', !garageSet.strips);
     roomSel.innerHTML = Object.entries(garageSet.finishes || {}).map(([k, n]) => '<option value="' + k + '">' + n + '</option>').join('');
@@ -1223,21 +1364,6 @@ window.LiveryPaint3D = function (A) {
     ceilSel.innerHTML = Object.entries(garageSet.ceilings || {}).map(([k, n]) => '<option value="' + k + '">' + n + '</option>').join('');
     ceilSel.parentElement.classList.toggle('hidden', !garageSet.ceilings);
   }
-  function currentMood() {
-    const moods = garageSet.moods || {};
-    return Object.keys(moods).find(k => {
-      const m = moods[k];
-      return m.color === String(stageLights.color).toLowerCase() && Math.abs(m.level - stageLights.level) < 1e-3 && m.night === !!stageLights.night && (m.strips || 'all') === (stageLights.strips || 'all');
-    }) || 'custom';
-  }
-  moodSel.addEventListener('change', () => {
-    const m = (garageSet.moods || {})[moodSel.value];
-    if (!m) return;
-    film = m.film;
-    filmSlider.value = film;
-    try { localStorage.setItem('liveryshop-film', String(film)); } catch (e) { }
-    setStageLights({ color: m.color, level: m.level, night: m.night, strips: m.strips || 'all' });
-  });
   stripSel.addEventListener('change', () => setStageLights({ strips: stripSel.value }));
   roomSel.addEventListener('change', () => setStageLights({ finish: roomSel.value }));
   ceilSel.addEventListener('change', () => setStageLights({ ceiling: ceilSel.value }));
@@ -1263,9 +1389,8 @@ window.LiveryPaint3D = function (A) {
     roomUI();
     syncSet();
   });
-  for (const el of [moodSel, stripSel, roomSel, ceilSel, roomBtn]) { el.addEventListener('pointerdown', e => e.stopPropagation()); el.addEventListener('keydown', e => e.stopPropagation()); }
+  for (const el of [stripSel, roomSel, ceilSel, roomBtn]) { el.addEventListener('pointerdown', e => e.stopPropagation()); el.addEventListener('keydown', e => e.stopPropagation()); }
   function stageUI() {
-    moodSel.value = currentMood();
     if (lightColor !== document.activeElement) lightColor.value = stageLights.color;
     lightLevel.value = stageLights.level;
     stripSel.value = stageLights.strips || 'all';
@@ -1282,30 +1407,26 @@ window.LiveryPaint3D = function (A) {
   lightColor.addEventListener('input', () => setStageLights({ color: lightColor.value }));
   lightLevel.addEventListener('input', () => setStageLights({ level: +lightLevel.value }));
   nightBtn.addEventListener('click', () => setStageLights({ night: !stageLights.night }));
-  const filmSlider = wrap.querySelector('.v3film');
-  filmSlider.value = film;
-  filmSlider.addEventListener('input', () => {
-    film = +filmSlider.value;
-    try { localStorage.setItem('liveryshop-film', String(film)); } catch (e) { }
-    stageUI();
-    render();
-  });
-  const glowSlider = wrap.querySelector('.v3glow');
-  glowSlider.value = glow;
-  glowSlider.addEventListener('input', () => {
-    glow = +glowSlider.value;
-    try { localStorage.setItem('liveryshop-glow', String(glow)); } catch (e) { }
-    render();
-  });
   const viewSel = wrap.querySelector('.v3view');
   const VIEWS = { front3: [0.97, 0.12, 1], side: [0, 0.06, 1], rear3: [-0.97, 0.12, 1], front: [Math.PI / 2, 0.08, 1], top: [0.6, 1.25, 1.05] };
   viewSel.addEventListener('change', () => {
     const v = VIEWS[viewSel.value];
     viewSel.value = '';
     if (!v || !model) return;
+    cam.free = false; cam.target.copy(homeTarget);
     cam.yaw = shown.yaw + turn(shown.yaw, v[0]); cam.pitch = v[1]; cam.dist = homeDist * v[2];
     place();
   });
+  wrap.querySelector('[data-v3=home]').addEventListener('click', recenter);
+  const camLightBtn = wrap.querySelector('[data-v3=camlight]');
+  function showCamLight(lit) { camLight.intensity = lit ? 0.9 : 0; camLightBtn.setAttribute('aria-pressed', lit); }
+  camLightBtn.addEventListener('click', () => {
+    const lit = !camLight.intensity;
+    showCamLight(lit);
+    try { localStorage.setItem('liveryshop-camlight', lit ? '1' : ''); } catch (e) { }
+    render();
+  });
+  try { showCamLight(!!localStorage.getItem('liveryshop-camlight')); } catch (e) { }
   const spinBtn = wrap.querySelector('[data-v3=spin]');
   spinBtn.addEventListener('click', () => {
     spin = !spin;
@@ -1331,16 +1452,19 @@ window.LiveryPaint3D = function (A) {
     const el = e.target, k = el.dataset && el.dataset.l;
     if (!k) return;
     look = { ...look, [k]: +el.value };
+    if (k === 'fov' || k === 'blur') {
+      dof = look.blur;
+      if (k === 'fov' && cam.free) cam.free = look.fov;
+      try { localStorage.setItem('liveryshop-scene', JSON.stringify(look)); } catch (e) { }
+      setCamera();
+      return;
+    }
     applyLook();
   });
   for (const el of [lightBox]) { el.addEventListener('pointerdown', e => e.stopPropagation()); el.addEventListener('keydown', e => e.stopPropagation()); }
 
-  function refreshTexture() {
-    const S = A.S();
+  function paintTexture() {
     const K = A.paintHi ? A.PR : 1;
-    if (tc.width !== S * K) { tc.width = tc.height = S * K; }
-    tx.setTransform(1, 0, 0, 1, 0, 0);
-    tx.clearRect(0, 0, tc.width, tc.height);
     tx.imageSmoothingQuality = 'high';
     if (A.paintHi) A.paintHi(tx, A.finView() ? 'spec' : 'color'); else A.paint(tx, A.finView() ? 'spec' : 'color');
     tx.setTransform(K, 0, 0, K, 0, 0);
@@ -1348,6 +1472,32 @@ window.LiveryPaint3D = function (A) {
     tx.setTransform(K, 0, 0, K, 0, 0);
     if (!shooting) A.overlay3d(tx, viewK());
     tx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+  const patch = document.createElement('canvas'), patchTex = new T.CanvasTexture(patch), patchAt = new T.Vector2();
+  function refreshArea(b) {
+    const K = A.paintHi ? A.PR : 1;
+    if (tc.width !== A.S() * K) { refreshTexture(); return; }
+    const x0 = Math.max(0, Math.floor(b[0] * K) - 2), y0 = Math.max(0, Math.floor(b[1] * K) - 2), x1 = Math.min(tc.width, Math.ceil(b[2] * K) + 2), y1 = Math.min(tc.height, Math.ceil(b[3] * K) + 2);
+    if (x1 <= x0 || y1 <= y0) return;
+    tx.save();
+    tx.setTransform(1, 0, 0, 1, 0, 0);
+    tx.beginPath(); tx.rect(x0, y0, x1 - x0, y1 - y0); tx.clip();
+    tx.clearRect(x0, y0, x1 - x0, y1 - y0);
+    paintTexture();
+    tx.restore();
+    patch.width = x1 - x0; patch.height = y1 - y0;
+    patch.getContext('2d').drawImage(tc, x0, y0, x1 - x0, y1 - y0, 0, 0, x1 - x0, y1 - y0);
+    patchAt.set(x0, y0);
+    renderer.copyTextureToTexture(patchAt, patchTex, tex);
+  }
+  function refreshTexture() {
+    const S = A.S();
+    const K = A.paintHi ? A.PR : 1;
+    if (tc.width !== S * K) { tc.width = tc.height = S * K; }
+    tx.setTransform(1, 0, 0, 1, 0, 0);
+    tx.clearRect(0, 0, tc.width, tc.height);
+    paintTexture();
+    texFresh = !shooting;
     const f = A.finish();
     bodyMat.metalness = f[0] / 255;
     bodyMat.roughness = Math.max(0.04, f[1] / 255);
@@ -1356,8 +1506,8 @@ window.LiveryPaint3D = function (A) {
   }
 
   const hdrOpt = { type: renderer.capabilities.isWebGL2 ? T.HalfFloatType : T.UnsignedByteType, minFilter: T.LinearFilter, magFilter: T.LinearFilter };
-  const bloomLevels = [0, 1, 2, 3, 4].map(() => ({ a: new T.WebGLRenderTarget(1, 1, hdrOpt), b: new T.WebGLRenderTarget(1, 1, { ...hdrOpt, depthBuffer: false }) }));
-  const streakA = new T.WebGLRenderTarget(1, 1, { ...hdrOpt, depthBuffer: false }), streakB = new T.WebGLRenderTarget(1, 1, { ...hdrOpt, depthBuffer: false });
+  const bloomLevels = [0, 1, 2, 3, 4].map(() => ({ a: RT(1, 1, hdrOpt), b: RT(1, 1, { ...hdrOpt, depthBuffer: false }) }));
+  const streakA = RT(1, 1, { ...hdrOpt, depthBuffer: false }), streakB = RT(1, 1, { ...hdrOpt, depthBuffer: false });
   const glowBlack = new T.MeshBasicMaterial({ color: 0x000000, side: T.DoubleSide });
   function markGlow(group) {
     let n = 0;
@@ -1381,14 +1531,15 @@ window.LiveryPaint3D = function (A) {
   const mirrorPackMat = new T.ShaderMaterial({ uniforms: { src: { value: null }, dep: { value: null }, near: { value: 0.1 }, far: { value: 100 } }, depthTest: false, depthWrite: false, blending: T.NoBlending, vertexShader: postQuadVS,
     fragmentShader: '#include <packing>\nuniform sampler2D src, dep;uniform float near, far;varying vec2 vU;void main(){float z=texture2D(dep,vU).x;gl_FragColor=vec4(texture2D(src,vU).rgb,z>=0.9999?far:-perspectiveDepthToViewZ(z,near,far));}' });
   function quadPass(mat, target) { postQuad.material = mat; renderer.setRenderTarget(target); renderer.render(postScene, quadCam); }
-  const dofRT = renderer.capabilities.isWebGL2 ? new T.WebGLMultisampleRenderTarget(1, 1, { samples: 4 }) : new T.WebGLRenderTarget(1, 1);
-  dofRT.texture.encoding = T.sRGBEncoding;
-  const hdrRT = renderer.capabilities.isWebGL2 ? new T.WebGLMultisampleRenderTarget(1, 1, { samples: 4, type: T.HalfFloatType }) : null;
+  const dofRT = RT(1, 1, { samples: 4 });
+  dofRT.texture.colorSpace = T.SRGBColorSpace;
+  dofRT.texture.internalFormat = 'RGBA8';
+  const hdrRT = RT(1, 1, { samples: 4, type: T.HalfFloatType });
   const toneMat = new T.ShaderMaterial({ uniforms: { src: { value: null }, exposure: { value: 1 } }, depthTest: false, depthWrite: false, blending: T.NoBlending, vertexShader: postQuadVS,
     fragmentShader: 'uniform sampler2D src;uniform float exposure;varying vec2 vU;'
       + 'float filmic(float x){float t=(clamp(log2(max(x,1e-6)),-11.0,4.0)+3.5)/7.5;float y=((((((-0.496356*t+0.606281)*t+1.336041)*t-1.193663)*t-1.497628)*t+0.767292)*t+1.155027)*t+0.333220;return clamp(y,0.0,1.0);}'
       + 'void main(){vec4 c=texture2D(src,vU);c.rgb*=exposure;gl_FragColor=vec4(filmic(c.r),filmic(c.g),filmic(c.b),c.a);}' });
-  const dofDepthRT = new T.WebGLRenderTarget(1, 1, { minFilter: T.NearestFilter, magFilter: T.NearestFilter });
+  const dofDepthRT = RT(1, 1, { minFilter: T.NearestFilter, magFilter: T.NearestFilter });
   const dofDepthMat = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, side: T.DoubleSide });
   const dofUni = { b0: { value: bloomLevels[0].a.texture }, b1: { value: bloomLevels[1].a.texture }, b2: { value: bloomLevels[2].a.texture }, b3: { value: bloomLevels[3].a.texture }, b4: { value: bloomLevels[4].a.texture }, tStreak: { value: streakA.texture }, film: { value: 0 }, seed: { value: 0 }, glow: { value: 0 }, bloomK: { value: new T.Vector2(1, 1) }, tColor: { value: dofRT.texture }, tDepth: { value: dofDepthRT.texture }, res: { value: new T.Vector2(1, 1) }, focus: { value: 5 }, range: { value: 2 }, maxBlur: { value: 8 }, near: { value: 0.1 }, far: { value: 100 } };
   const dofScene = new T.Scene();
@@ -1415,7 +1566,7 @@ window.LiveryPaint3D = function (A) {
     const sd = dpr;
     dofRT.setSize(Math.max(1, Math.round(W * sd)), Math.max(1, Math.round(H * sd)));
     if (hdrRT) hdrRT.setSize(dofRT.width, dofRT.height);
-    dofDepthRT.setSize(Math.max(1, Math.round(W * sd / 2)), Math.max(1, Math.round(H * sd / 2)));
+    dofDepthRT.setSize(dofRT.width, dofRT.height);
     let bw = Math.max(1, Math.round(W * sd / 2)), bh = Math.max(1, Math.round(H * sd / 2));
     for (const L of bloomLevels) { L.a.setSize(bw, bh); L.b.setSize(bw, bh); bw = Math.max(1, bw >> 1); bh = Math.max(1, bh >> 1); }
     streakA.setSize(bloomLevels[1].a.width, Math.max(1, bloomLevels[2].a.height));
@@ -1429,8 +1580,9 @@ window.LiveryPaint3D = function (A) {
     quadPass(bloomBlurMat, L.a);
   }
   function glowSource() {
-    const first = bloomLevels[0].a, keepShadows = renderer.shadowMap.autoUpdate, bg = setScene.background;
+    const first = bloomLevels[0].a, keepShadows = renderer.shadowMap.autoUpdate, bg = setScene.background, keepTone = renderer.toneMapping;
     renderer.shadowMap.autoUpdate = false;
+    renderer.toneMapping = T.NoToneMapping;
     renderer.setRenderTarget(first);
     renderer.setClearColor(0x000000, 1);
     renderer.clear();
@@ -1446,6 +1598,7 @@ window.LiveryPaint3D = function (A) {
     renderer.autoClear = true;
     renderer.setClearColor(0x000000, 0);
     renderer.shadowMap.autoUpdate = keepShadows;
+    renderer.toneMapping = keepTone;
   }
   function bloomPass() {
     if (garageSet.group && garageSet.glowing) glowSource();
@@ -1465,6 +1618,18 @@ window.LiveryPaint3D = function (A) {
       bloomBlurMat.uniforms.src.value = streakB.texture; bloomBlurMat.uniforms.dir.value.set(k * 1.7 / streakA.width, 0);
       quadPass(bloomBlurMat, streakA);
     }
+  }
+  function carDepthSpan() {
+    if (carBox.isEmpty()) { const d = camera.position.distanceTo(carCenter); return [d - radius, d + radius]; }
+    camera.updateMatrixWorld();
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < 8; i++) {
+      boxCorner.set(i & 1 ? carBox.max.x : carBox.min.x, i & 2 ? carBox.max.y : carBox.min.y, i & 4 ? carBox.max.z : carBox.min.z);
+      const z = -boxCorner.applyMatrix4(camera.matrixWorldInverse).z;
+      if (z < lo) lo = z;
+      if (z > hi) hi = z;
+    }
+    return [Math.max(lo, camera.near), Math.max(hi, camera.near)];
   }
   function dofPass() {
     if (glow > 0.01) bloomPass();
@@ -1502,8 +1667,9 @@ window.LiveryPaint3D = function (A) {
     renderer.autoClear = true;
     setScene.background = bg;
     renderer.setClearColor(0x000000, 0);
-    dofUni.focus.value = camera.position.distanceTo(cam.target);
-    dofUni.range.value = radius * 0.85;
+    const [nearZ, farZ] = carDepthSpan();
+    dofUni.focus.value = (nearZ + farZ) / 2;
+    dofUni.range.value = Math.max((farZ - nearZ) / 2, radius * 0.05);
     dofUni.near.value = camera.near;
     dofUni.far.value = camera.far;
     dofUni.maxBlur.value = dof > 0.01 ? dof * 24 * dpr : 0;
@@ -1519,15 +1685,36 @@ window.LiveryPaint3D = function (A) {
     requestAnimationFrame(() => {
       renderQ = false;
       if (!on || !W || warming || (model && garageSet.kind && !garageSet.group && !garageSet.failed)) return;
+      timeFrame();
       drawFrame();
       drawOverlay();
       if (busyWait) busyCheck();
+      if (pathReady() && pathTrace.busy()) camRender();
     });
+  }
+  let pathTrace = null, pathLoading = false;
+  const pathOn = (() => { try { return localStorage.getItem('livrea-pathtrace') === '1'; } catch (e) { return false; } })();
+  function pathReady() {
+    if (!pathOn || fast3d || shooting || !model || !garageSet.group || !garageSet.filmic || !garageSet.pathLights) return false;
+    if (!pathTrace) {
+      if (!pathLoading) {
+        pathLoading = true;
+        const s = document.createElement('script');
+        s.src = 'pathtrace.js';
+        s.onload = () => { pathTrace = window.LiveryPathTrace(T, renderer); pathLoading = false; camRender(); };
+        s.onerror = () => { pathLoading = false; };
+        document.head.appendChild(s);
+      }
+      return false;
+    }
+    pathTrace.build(model, garageSet.group, garageSet.pathLights, garageSet.pathCells).then(ok => { if (ok) camRender(); });
+    return true;
   }
   function drawFrame() {
       occUni.value = garageSet.group && occModel === model ? 1 : 0;
-      if (texDirty) { texDirty = false; refreshTexture(); }
-      const blur = (dof > 0.01 || glow > 0.01 || !!garageSet.group) && !!model;
+      if (texDirty) { texDirty = false; texBox = null; refreshTexture(); }
+      else if (texBox) { const b = texBox; texBox = null; refreshArea(b); }
+      const blur = (dof > 0.01 || glow > 0.01 || !!garageSet.group) && !!model && !(fast3d && !shooting);
       const keepShadows = renderer.shadowMap.autoUpdate;
       const shadowsWere = shadowsDirty;
       if (model && planeMirrors.length) drawMirrors();
@@ -1555,11 +1742,56 @@ window.LiveryPaint3D = function (A) {
       renderer.autoClear = true;
       renderer.toneMapping = keepTone;
       renderer.shadowMap.autoUpdate = false;
+      if (linear && pathReady()) { pathTrace.step(camera, tex.version); pathTrace.blendInto(hdrRT); }
       if (linear) { toneMat.uniforms.src.value = hdrRT.texture; toneMat.uniforms.exposure.value = renderer.toneMappingExposure; quadPass(toneMat, dofRT); }
       if (blur) dofPass();
       renderer.shadowMap.autoUpdate = keepShadows;
       if (shadowsWere && planeMirrors.length) camRender();
   }
+  function timeFrame() {
+    const t = performance.now(), gap = t - lastFrameAt;
+    lastFrameAt = t;
+    if (fast3d || slowAsked || !model || gap > 250 || (pathTrace && pathTrace.busy())) return;
+    frameGaps.push(gap);
+    if (frameGaps.length < 40) return;
+    const mid = frameGaps.slice().sort((a, b) => a - b)[frameGaps.length >> 1];
+    frameGaps.length = 0;
+    if (mid > SLOW_FRAME_MS) slowNotice(false);
+  }
+  const slowBox = wrap.querySelector('.v3slow'), fastBox = wrap.querySelector('.v3fast');
+  function slowNotice(software) {
+    slowAsked = true;
+    slowBox.querySelector('.v3slowText').textContent = software
+      ? 'Your graphics card isn’t being used, so the 3D view will be slow. Update your graphics driver, then restart Livrea.'
+      : 'The 3D view is running slowly on this PC.';
+    slowBox.querySelector('[data-v3=slowno]').textContent = software ? 'Close' : 'Not now';
+    slowBox.querySelector('[data-v3=slowyes]').classList.toggle('hidden', software || fast3d);
+    slowBox.classList.remove('hidden');
+  }
+  function checkSoftware() {
+    if (softwareChecked) return;
+    softwareChecked = true;
+    const c = renderer.getContext(), ext = c.getExtension('WEBGL_debug_renderer_info');
+    const name = String(ext ? c.getParameter(ext.UNMASKED_RENDERER_WEBGL) : c.getParameter(c.RENDERER));
+    if (/swiftshader|basic render|llvmpipe|software/i.test(name)) slowNotice(true);
+  }
+  function setFast(v) {
+    fast3d = v;
+    fastBox.checked = v;
+    try { localStorage.setItem('livrea-fast3d', v ? '1' : '0'); } catch (e) { }
+    frameGaps.length = 0;
+    resize();
+    render();
+  }
+  fastBox.checked = fast3d;
+  fastBox.addEventListener('change', () => setFast(fastBox.checked));
+  slowBox.addEventListener('click', e => {
+    const b = e.target.closest('[data-v3]');
+    if (!b) return;
+    if (b.dataset.v3 === 'slowyes') setFast(true);
+    slowBox.classList.add('hidden');
+  });
+  slowBox.addEventListener('pointerdown', e => e.stopPropagation());
   function drawBeams() {
     const keepShadows = renderer.shadowMap.autoUpdate, bg = setScene.background;
     renderer.shadowMap.autoUpdate = false;
@@ -1576,7 +1808,7 @@ window.LiveryPaint3D = function (A) {
     spin = false;
     shooting = true;
     texDirty = true;
-    dpr = Math.min(4096 / W, 4096 / H, Math.max(2, keepDpr * 2));
+    dpr = Math.min(4096 / W, 4096 / H, Math.max(2, (devicePixelRatio || 1) * 2));
     renderer.setPixelRatio(dpr);
     renderer.setSize(W, H, false);
     sizeTargets();
@@ -1625,6 +1857,16 @@ window.LiveryPaint3D = function (A) {
     else if (t === 'done') { jobLeft = ''; jobStep('Saving the picture…', 1); jobTick(); }
   }
   let blender = null, blendBusy = false, blendCheck = null;
+  const blendM = wrap.querySelector('.v3blendM'), blendSize = wrap.querySelector('.v3bsize'), blendQ = wrap.querySelector('.v3bq'), blendDn = wrap.querySelector('.v3bdn');
+  const blendOpts = (() => { try { return { width: 1920, samples: 128, denoise: true, ...JSON.parse(localStorage.getItem('livrea-blender') || '{}') }; } catch (e) { return { width: 1920, samples: 128, denoise: true }; } })();
+  blendSize.value = blendOpts.width; blendQ.value = blendOpts.samples; blendDn.checked = blendOpts.denoise;
+  if (!blendSize.value) blendSize.value = blendOpts.width = 1920;
+  if (!blendQ.value) blendQ.value = blendOpts.samples = 128;
+  function keepBlendOpts() {
+    blendOpts.width = +blendSize.value; blendOpts.samples = +blendQ.value; blendOpts.denoise = blendDn.checked;
+    try { localStorage.setItem('livrea-blender', JSON.stringify(blendOpts)); } catch (e) { }
+  }
+  for (const el of [blendSize, blendQ, blendDn]) { el.addEventListener('change', keepBlendOpts); el.addEventListener('pointerdown', e => e.stopPropagation()); el.addEventListener('keydown', e => e.stopPropagation()); }
   const BLENDER_DOWNLOAD = 'https://www.blender.org/download/';
   function blendUI() {
     const ok = !!(blender && blender.found);
@@ -1658,7 +1900,7 @@ window.LiveryPaint3D = function (A) {
       const png = await new Promise(ok => c.toBlob(ok, 'image/png'));
       const livery = await new Promise(ok => { const rd = new FileReader(); rd.onload = () => ok(String(rd.result).split(',')[1]); rd.readAsDataURL(png); });
       model.updateMatrixWorld(true);
-      const f = A.finish(), col = new T.Color(stageLights.color), body = [];
+      const f = A.finish(), col = stageColor(), body = [];
       const glass = [], cut = [], layers = [];
       for (const m of meshes) {
         const i = m.userData.gltfMat;
@@ -1667,9 +1909,9 @@ window.LiveryPaint3D = function (A) {
         else if (m.userData.glass) glass.push(i);
         else if (m.userData.depthMat) cut.push(i);
       }
-      const width = 1920, height = Math.round(width * H / W / 2) * 2;
+      const width = blendOpts.width, height = Math.round(width * 9 / 16 / 2) * 2;
       const job = {
-        width, height, samples: 128, spot: garageSet.blender.spot, turn: garageSet.blender.turn,
+        width, height, samples: blendOpts.samples, denoise: blendOpts.denoise, spot: garageSet.blender.spot, turn: garageSet.blender.turn,
         group: garageSet.group.position.toArray(), model: model.matrixWorld.elements.slice(),
         camera: { position: camera.position.toArray(), quaternion: camera.quaternion.toArray(), fov: camera.fov },
         lights: { color: [col.r, col.g, col.b], level: stageLevel() },
@@ -1681,19 +1923,31 @@ window.LiveryPaint3D = function (A) {
       const bin = atob(r.png), bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       const name = ((A.carName && A.carName()) || 'car').replace(/[^\w -]+/g, '').trim() || 'car';
-      const saved = A.saveFile ? await A.saveFile(name + ' Blender.png', new Blob([bytes], { type: 'image/png' })) : 'saved';
-      A.toast(saved === 'saved' ? 'Blender picture saved.' : saved === 'declined' ? 'Save canceled.' : 'Could not save the picture here.');
+      A.showRender(name + ' Blender.png', new Blob([bytes], { type: 'image/png' }));
     } finally {
       jobClose();
       blendBusy = false;
       blendUI();
     }
   }
-  blendBtn.addEventListener('click', renderBlender);
-  blendBtn2.addEventListener('click', () => { if (blender && blender.found) renderBlender(); else window.open(BLENDER_DOWNLOAD, '_blank'); });
+  function blendAsk() { if (blendBusy || !model || !loadedKey) return; blendM.classList.remove('hidden'); blendM.querySelector('[data-v3=blendgo]').focus(); }
+  const blendClose = () => blendM.classList.add('hidden');
+  blendM.querySelector('[data-v3=blendcancel]').addEventListener('click', blendClose);
+  blendM.querySelector('[data-v3=blendgo]').addEventListener('click', () => { blendClose(); renderBlender(); });
+  blendM.addEventListener('click', e => { if (e.target === blendM) blendClose(); });
+  blendM.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') blendClose(); });
+  blendM.addEventListener('pointerdown', e => e.stopPropagation());
+  blendBtn.addEventListener('click', blendAsk);
+  blendBtn2.addEventListener('click', () => { if (blender && blender.found) blendAsk(); else window.open(BLENDER_DOWNLOAD, '_blank'); });
   checkBlender();
 
-  function redraw() { texDirty = true; camRender(); }
+  let texFresh = false, texBox = null;
+  function redraw() {
+    const b = A.strokeBox ? A.strokeBox() : null;
+    if (b && texFresh && !texDirty) texBox = texBox ? [Math.min(texBox[0], b[0]), Math.min(texBox[1], b[1]), Math.max(texBox[2], b[2]), Math.max(texBox[3], b[3])] : b;
+    else texDirty = true;
+    camRender();
+  }
 
   function renderPick() {
     if (!model) return;
@@ -1823,7 +2077,7 @@ window.LiveryPaint3D = function (A) {
     boxMemo = { L, key, box };
     return box;
   }
-  function cameraMoving() { return spin || !settled() || !!(drag && (drag.mode === 'orbit' || drag.mode === 'pan')); }
+  function cameraMoving() { return spin || flying() || !settled() || !!(drag && (drag.mode === 'orbit' || drag.mode === 'pan')); }
   function boxLayers() {
     if (!model || shooting || cameraMoving()) return [];
     return A.sels().filter(L => !L.decal && !L.hidden && !A.fixed(L));
@@ -1903,14 +2157,14 @@ window.LiveryPaint3D = function (A) {
     return [...A.doc.layers].reverse().find(l => !l.hidden && !l.locked && (l.decal ? decalHit(l, d) : A.hit(l, d.x, d.y)));
   }
 
-  const bakeRT = new T.WebGLRenderTarget(1, 1);
+  const bakeRT = RT(1, 1);
   const bakeMat = new T.ShaderMaterial({
     side: T.DoubleSide, blending: T.NoBlending,
     uniforms: { dec: { value: null }, dm: { value: new T.Matrix4() }, dir: { value: new T.Vector3() }, dmap: { value: null } },
     vertexShader: 'varying vec3 vW;varying vec3 vN;void main(){vec4 w=modelMatrix*vec4(position,1.0);vW=w.xyz;vN=normalize(mat3(modelMatrix)*normal);gl_Position=vec4(uv.x*2.0-1.0,uv.y*2.0-1.0,0.0,1.0);}',
     fragmentShader: '#include <packing>\nprecision highp float;uniform sampler2D dec;uniform sampler2D dmap;uniform mat4 dm;uniform vec3 dir;varying vec3 vW;varying vec3 vN;void main(){vec4 p=dm*vec4(vW,1.0);if(abs(p.x)>0.5||abs(p.y)>0.5||abs(p.z)>0.5)discard;if(dot(normalize(vN),dir)<0.12)discard;vec2 q=vec2(p.x+0.5,p.y+0.5);float near=unpackRGBAToDepth(texture2D(dmap,q));if(0.5-p.z>near+0.03)discard;gl_FragColor=texture2D(dec,q);}'
   });
-  const depthRT = new T.WebGLRenderTarget(1024, 1024, { minFilter: T.NearestFilter, magFilter: T.NearestFilter });
+  const depthRT = RT(1024, 1024, { minFilter: T.NearestFilter, magFilter: T.NearestFilter });
   const depthMat = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, side: T.DoubleSide });
   const projector = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const decTex = new Map(), ray = new T.Raycaster();
@@ -2082,7 +2336,7 @@ window.LiveryPaint3D = function (A) {
     gl.setPointerCapture(e.pointerId);
     const p = pos(e), tool = A.tool();
     if (e.button === 1 || (e.button === 2 && e.shiftKey)) { drag = { mode: 'pan', p }; return; }
-    if (e.button === 2 || (e.button === 0 && A.space())) { drag = { mode: 'orbit', p }; return; }
+    if (e.button === 2 || (e.button === 0 && A.space())) { drag = { mode: 'orbit', p, right: e.button === 2 }; return; }
     if (e.button !== 0) return;
     if (picking) { pickPart(p); return; }
     const d0 = lookup(p[0], p[1]), onCar = !!(d0 && !d0.blocked);
@@ -2148,6 +2402,12 @@ window.LiveryPaint3D = function (A) {
       if (A.link) { const d = model ? lookup(p[0], p[1]) : null; A.link(d && !d.blocked ? d : null); }
       return;
     }
+    if (drag.mode === 'orbit' && drag.look) {
+      cam.yaw -= (p[0] - drag.p[0]) * 0.004;
+      cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch + (p[1] - drag.p[1]) * 0.004));
+      keepInRoom(cam.target.copy(camera.position).addScaledVector(viewDir(cam.yaw, cam.pitch), -cam.dist));
+      drag.p = p; place(); return;
+    }
     if (drag.mode === 'orbit') {
       cam.yaw -= (p[0] - drag.p[0]) * 0.008;
       cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch + (p[1] - drag.p[1]) * 0.008));
@@ -2194,6 +2454,7 @@ window.LiveryPaint3D = function (A) {
   });
   function up(e) {
     if (!drag) return;
+    if (drag.right) { fly.keys.clear(); fly.fast = false; }
     if (drag.mode === 'edit') { drag = null; A.up3d(e); redraw(); return; }
     if (drag.mode === 'area') { const dr = drag; drag = null; areaUp(dr); drawOverlay(); redraw(); return; }
     if (drag.mode === 'orbit' || drag.mode === 'pan') {
@@ -2235,11 +2496,53 @@ window.LiveryPaint3D = function (A) {
       clearTimeout(scaleT); scaleT = setTimeout(A.commit, 400);
       return;
     }
-    const cy = Math.cos(cam.pitch), zdir = new T.Vector3(cy * Math.sin(cam.yaw), Math.sin(cam.pitch), cy * Math.cos(cam.yaw));
-    const far = Math.max(radius * 0.15, roomReach(zdir, radius * 12) * (garageSet.room ? ROOM_ZOOM : 1));
-    cam.dist = Math.max(radius * 0.15, Math.min(cam.dist * Math.exp(e.deltaY * 0.0012), Math.max(far, cam.dist)));
+    if (drag && drag.right) {
+      fly.speed = Math.max(0.1, Math.min(8, fly.speed * Math.exp(-e.deltaY * 0.0015)));
+      return;
+    }
+    const zdir = viewDir(cam.yaw, cam.pitch);
+    const close = radius * 0.08, far = Math.max(close, roomReach(zdir, radius * 12) * (garageSet.room ? ROOM_ZOOM : 1));
+    const want = cam.dist * Math.exp(e.deltaY * 0.0012);
+    if (e.deltaY < 0 && want < close) {
+      const step = Math.max(cam.dist - want, radius * 0.012 * Math.min(4, -e.deltaY / 25));
+      const keep = Math.max(close, cam.dist - step);
+      keepInRoom(cam.target.addScaledVector(zdir, -(step - (cam.dist - keep))));
+      cam.dist = keep;
+    } else {
+      const next = Math.max(close, Math.min(want, Math.max(far, cam.dist)));
+      const hit = e.deltaY < 0 ? pointAt(pos(e)) : null;
+      if (hit) keepInRoom(cam.target.sub(hit).multiplyScalar(next / cam.dist).add(hit));
+      cam.dist = next;
+    }
     place();
   }, { passive: false });
+  function pointAt(p) {
+    if (!W || !H) return null;
+    ray.setFromCamera(new T.Vector2(p[0] / W * 2 - 1, 1 - p[1] / H * 2), camera);
+    const h = ray.intersectObjects(meshes.filter(m => m.visible), false)[0];
+    return h ? h.point.clone() : null;
+  }
+  function startLook() {
+    drag.look = true; cam.free = cam.free || camera.fov;
+    cam.dist = shown.dist = Math.min(cam.dist, radius * 0.25);
+    keepInRoom(cam.target.copy(camera.position).addScaledVector(viewDir(cam.yaw, cam.pitch), -cam.dist));
+    shown.at.copy(cam.target);
+  }
+  addEventListener('keydown', e => {
+    if (!on || !drag || !drag.right || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Shift') { fly.fast = true; return; }
+    if (!FLY_KEYS[e.code]) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!drag.look) startLook();
+    fly.fast = e.shiftKey;
+    fly.keys.add(e.code);
+    kick();
+  }, true);
+  addEventListener('keyup', e => {
+    if (e.key === 'Shift') fly.fast = false;
+    if (fly.keys.delete(e.code)) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+  addEventListener('blur', () => { fly.keys.clear(); fly.fast = false; });
 
   function layerOn(r, sc, cam, geo, mat) { mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -4; }
   function layerOff(r, sc, cam, geo, mat) { mat.polygonOffset = false; mat.polygonOffsetFactor = 0; mat.polygonOffsetUnits = 0; }
@@ -2334,7 +2637,7 @@ window.LiveryPaint3D = function (A) {
     glassOverlays = [];
     bodyGlassU.bodyGlassOn.value = 0;
     const orig = list.length && list[0].userData.orig, map = orig && orig.map;
-    if (!map || !map.image || !seeThrough(map.image)) return;
+    if (!map || !map.image || !seeThrough(map.image)) { orderGlass(); return; }
     bodyGlassU.bodyGlassMap.value = map;
     bodyGlassU.bodyGlassOn.value = 1;
     const glass = makeGlass(orig, true);
@@ -2344,6 +2647,13 @@ window.LiveryPaint3D = function (A) {
       m.add(g);
       glassOverlays.push(g);
     }
+    orderGlass();
+  }
+  function orderGlass() {
+    const panes = meshes.filter(m => m.userData.glass).concat(glassOverlays);
+    const size = m => m.geometry.attributes.position ? m.geometry.attributes.position.count : 0;
+    panes.sort((a, b) => size(b) - size(a));
+    panes.forEach((m, i) => { m.renderOrder = i + 1; });
   }
   function cutOut(m, isBody) {
     const mat = m.userData.orig, map = mat && mat.map;
@@ -2480,7 +2790,7 @@ window.LiveryPaint3D = function (A) {
     if (!t) return '';
     const maps = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap', 'bumpMap', 'lightMap', 'envMap', 'clearcoatNormalMap'].map(k => t[k] ? 1 : 0).join('');
     const a = m.geometry.attributes;
-    return [t.type, maps, t.side, t.transparent, t.alphaTest > 0, t.vertexColors, t.flatShading, t.clearcoat > 0, t.transmission > 0, t.customProgramCacheKey ? t.customProgramCacheKey() : '', String(t.onBeforeCompile), JSON.stringify(t.defines || {}), !!a.tangent, !!a.color, !!a.uv2].join('|');
+    return [t.type, maps, t.side, t.transparent, t.alphaTest > 0, t.vertexColors, t.flatShading, t.clearcoat > 0, t.transmission > 0, t.customProgramCacheKey ? t.customProgramCacheKey() : '', String(t.onBeforeCompile), JSON.stringify(t.defines || {}), !!a.tangent, !!a.color, !!a.uv1].join('|');
   }
   async function warmShaders() {
     const car = model;
@@ -2509,6 +2819,7 @@ window.LiveryPaint3D = function (A) {
       }
     } finally {
       for (const m of vis) m.visible = true;
+      pickDirty = true; kKey = ''; texDirty = true;
       warming = false;
     }
     if (model !== car) return;
@@ -2560,7 +2871,7 @@ window.LiveryPaint3D = function (A) {
       try { await useShineMaps(gltf); } catch (e) { }
       if (seq !== loadSeq) return;
       model = gltf.scene;
-      model.traverse(o => { if (!o.isMesh) return; const a = gltf.parser.associations.get(o.material); o.userData.gltfMat = a && a.type === 'materials' ? a.index : -1; });
+      model.traverse(o => { if (!o.isMesh) return; const a = gltf.parser.associations.get(o.material); o.userData.gltfMat = a && Number.isInteger(a.materials) ? a.materials : -1; });
       upright(model);
       level(model);
       findBody(model);
@@ -2612,7 +2923,7 @@ window.LiveryPaint3D = function (A) {
 
   const what = k => { k = k || A.carKey(); if (k.includes('.') && k.split('.')[0] === A.carKey()) return 'this variant'; return k === A.carKey() ? 'this car' : '“' + A.carName(k) + '”'; };
 
-  let menuList = [], menuError = null, menuPick = null;
+  let menuList = [], menuClasses = [], menuError = null, menuPick = null;
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const label = k => { const n = A.carName(k), m = menuList.find(x => x.key === k); return n && n !== 'Car' ? n : (m && m.name) || k; };
   const byName = (a, b) => label(a.key).localeCompare(label(b.key));
@@ -2623,28 +2934,40 @@ window.LiveryPaint3D = function (A) {
     menu.innerHTML = '<h3>3D car</h3>';
     menu.classList.remove('hidden');
     const r = await A.models();
-    menuList = (r && r.list) || []; menuError = r && r.error;
+    menuList = (r && r.list) || []; menuClasses = (r && r.classes) || []; menuError = r && r.error;
     models = menuList; modelsCar = A.carKey(); renderVariants();
     if (!menu.classList.contains('hidden') && !menuPick) renderMenu();
   }
-  function pic(key) { const src = A.carPic(key); return `<span class="v3pic">${src ? `<img src="${esc(src)}" alt="" loading="lazy">` : ''}</span>`; }
-  menu.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);
   function getLabel(m) { return m.state === 'downloading' ? `Downloading… ${m.total > 0 ? Math.floor(100 * m.done / m.total) : 0}%` : `Download (${mb(m.size || 0)})`; }
   function renderMenu() {
     let lists = menu.querySelector('.v3find') && menu.querySelector('.v3lists');
     if (!lists) {
-      menu.innerHTML = '<div class="v3mhead"><h3>3D car</h3><label class="v3find"><svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="7.5" cy="7.5" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11.5 11.5l4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><input type="search" aria-label="Search" spellcheck="false"></label></div>' + tplBox() + '<div class="v3lists"></div>';
+      menu.innerHTML = '<div class="v3mhead"><h3>3D car</h3><label class="v3find"><svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="7.5" cy="7.5" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11.5 11.5l4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><input type="search" aria-label="Search" spellcheck="false"></label></div><div class="v3lists"></div>';
       lists = menu.querySelector('.v3lists');
       const find = menu.querySelector('.v3find input');
       find.value = menuQuery;
       find.addEventListener('input', () => { menuQuery = find.value; renderMenu(); });
       requestAnimationFrame(() => find.focus());
     }
-    const q = menuQuery.trim().toLowerCase(), hit = m => !q || label(m.key).toLowerCase().includes(q) || m.key.toLowerCase().includes(q);
-    const cars = menuList.filter(m => !m.variant), cur = A.carKey(), ready = cars.filter(m => m.state === 'ready'), have = ready.filter(hit).sort(byName), get = cars.filter(m => m.state !== 'ready' && hit(m)).sort(byName);
-    lists.innerHTML = (have.length ? '<div class="v3sec">On this PC</div><div class="v3grid">' + have.map(m => `<button class="v3row" data-pick="${esc(m.key)}" aria-current="${m.key === cur}">${pic(m.key)}<b>${esc(label(m.key))}</b><span class="v3sz">${mb(m.size || 0)}</span></button>`).join('') + '</div>' : ready.length ? '' : '<div class="v3sec">On this PC</div><p class="note">No models downloaded yet.</p>')
-      + (get.length ? '<div class="v3sec">Download</div><div class="v3grid">' + get.map(m => `<div class="v3row v3get">${pic(m.key)}<b>${esc(label(m.key))}</b><button class="btn" data-get="${esc(m.key)}"${m.state === 'downloading' ? ' disabled' : ''}>${getLabel(m)}</button></div>`).join('') + '</div>' : '')
+    const q = menuQuery.trim().toLowerCase(), hit = m => !q || label(m.key).toLowerCase().includes(q) || m.key.toLowerCase().includes(q) || String(m.cls || '').toLowerCase().includes(q);
+    const cars = menuList.filter(m => !m.variant), cur = A.carKey(), ready = cars.filter(m => m.state === 'ready'), have = ready.filter(hit), get = cars.filter(m => m.state !== 'ready' && hit(m));
+    const tpl = A.templates && A.templates();
+    const haveCard = m => `<div class="v3row v3have" role="button" tabindex="0" data-pick="${esc(m.key)}" aria-current="${m.key === cur}"><b>${esc(label(m.key))}</b><span class="v3foot"><span class="v3sz">${mb(m.size || 0)}</span>${tpl ? `<label class="v3t"><input type="checkbox" data-tplcar="${esc(m.key)}"${withTemplate(m.key) ? ' checked' : ''}>iRacing template</label>` : ''}</span></div>`;
+    const getCard = m => `<div class="v3row v3get"><b>${esc(label(m.key))}</b><button class="btn" data-get="${esc(m.key)}"${m.state === 'downloading' ? ' disabled' : ''}>${getLabel(m)}</button></div>`;
+    lists.innerHTML = (have.length ? '<div class="v3part">On this PC</div>' + byClass(have, haveCard) : ready.length ? '' : '<div class="v3part">On this PC</div><p class="note">No models downloaded yet.</p>')
+      + (get.length ? '<div class="v3part">Download</div>' + byClass(get, getCard) : '')
       + (menuError ? `<p class="note">${esc(menuError)}</p>` : '');
+  }
+  function byClass(list, card) {
+    const order = menuClasses.length ? menuClasses : [...new Set(list.map(m => m.cls || 'Other'))];
+    const rank = c => { const i = order.indexOf(c || 'Other'); return i < 0 ? order.length : i; };
+    const groups = new Map();
+    for (const m of [...list].sort((a, b) => rank(a.cls) - rank(b.cls) || byName(a, b))) {
+      const c = m.cls || 'Other';
+      if (!groups.has(c)) groups.set(c, []);
+      groups.get(c).push(m);
+    }
+    return [...groups].map(([c, ms]) => `<div class="v3sec">${esc(c)}</div><div class="v3grid">${ms.map(card).join('')}</div>`).join('');
   }
   async function showCarChoices() {
     const key = menuPick, all = await A.versions();
@@ -2656,20 +2979,28 @@ window.LiveryPaint3D = function (A) {
       + (other.length ? '<div class="v3sec">Other versions</div><div class="v3grid">' + other.map(row).join('') + '</div>' : '') + '</div>';
     menu.versions = all;
   }
-  const tplPref = 'livrea.modelTemplate';
-  function withTemplate() { try { return localStorage.getItem(tplPref) !== '0'; } catch (e) { return true; } }
-  function tplBox() { return A.templates && A.templates() ? `<label class="chk v3tpl"><input type="checkbox" data-tpl${withTemplate() ? ' checked' : ''}>Load its template too</label>` : ''; }
-  menu.addEventListener('change', e => { if (e.target.matches('[data-tpl]')) try { localStorage.setItem(tplPref, e.target.checked ? '1' : '0'); } catch (err) { } });
+  const tplPref = 'livrea.modelTemplates';
+  function tplOff() { try { return JSON.parse(localStorage.getItem(tplPref) || '{}') || {}; } catch (e) { return {}; } }
+  function withTemplate(key) { const off = tplOff(); return !off[key || A.carKey()]; }
+  menu.addEventListener('change', e => {
+    const box = e.target.closest('[data-tplcar]');
+    if (!box) return;
+    const off = tplOff();
+    if (box.checked) delete off[box.dataset.tplcar]; else off[box.dataset.tplcar] = true;
+    try { localStorage.setItem(tplPref, JSON.stringify(off)); } catch (err) { }
+  });
   function pickCar(key) {
     if (key !== A.carKey()) A.setCar(key, label(key));
-    if (withTemplate() && A.loadTemplate) A.loadTemplate();
+    if (withTemplate(key) && A.loadTemplate) A.loadTemplate();
     menuPick = key;
     showCarChoices();
   }
   menu.addEventListener('click', async e => {
+    if (e.target.closest('.v3t')) return;
+    const card = e.target.closest('[data-pick]');
+    if (card) { pickCar(card.dataset.pick); return; }
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.pick) { pickCar(b.dataset.pick); return; }
     if (b.dataset.get) {
       const key = b.dataset.get, m = menuList.find(x => x.key === key);
       if (m) { m.state = 'downloading'; m.done = 0; m.total = m.size || 0; renderMenu(); }
@@ -2691,7 +3022,11 @@ window.LiveryPaint3D = function (A) {
       if (withTemplate() && A.loadTemplate) A.loadTemplate();
     }
   });
-  menu.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') closeMenu(); });
+  menu.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Escape') closeMenu();
+    else if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-pick]')) { e.preventDefault(); pickCar(e.target.dataset.pick); }
+  });
   menu.addEventListener('pointerdown', e => e.stopPropagation());
   document.addEventListener('pointerdown', e => { if (!menu.classList.contains('hidden') && !e.target.closest('[data-v3=load]')) closeMenu(); });
   for (const b of wrap.querySelectorAll('[data-v3=load]')) b.addEventListener('click', () => { if (menu.classList.contains('hidden')) openMenu(); else closeMenu(); });
@@ -2722,7 +3057,7 @@ window.LiveryPaint3D = function (A) {
     on = v;
     wrap.classList.toggle('on', v);
     stage.classList.toggle('is3d', v);
-    if (v) { resize(); if (!loadedKey || loadedKey.split('.')[0] !== A.carKey()) load(); else { texDirty = true; render(); } } else { hover = null; drag = null; if (A.link) A.link(null); }
+    if (v) { checkSoftware(); resize(); if (!loadedKey || loadedKey.split('.')[0] !== A.carKey()) load(); else { texDirty = true; render(); } } else { hover = null; drag = null; if (A.link) A.link(null); }
   }
 
   document.getElementById('carDir')?.addEventListener('change', () => { if (on) load(); });

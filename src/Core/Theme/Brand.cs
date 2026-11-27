@@ -84,6 +84,38 @@ internal static class Brand
             dc.DrawImage(art, tile);
     }
 
+    private static Rect? _inkBounds;
+
+    public static Rect InkBounds => _inkBounds ??= FindInkBounds();
+
+    private static Rect FindInkBounds()
+    {
+        int size = MarkSizes[^1];
+        try
+        {
+            var source = new FormatConvertedBitmap(new BitmapImage(new Uri($"pack://application:,,,/Core;component/Assets/Marks/{Name}-{size}.png")), PixelFormats.Bgra32, null, 0);
+            int width = source.PixelWidth, height = source.PixelHeight, stride = width * 4;
+            var px = new byte[stride * height];
+            source.CopyPixels(px, stride, 0);
+            int left = width, top = height, right = -1, bottom = -1;
+            for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    if (px[y * stride + x * 4 + 3] < 64) continue;
+                    left = Math.Min(left, x);
+                    right = Math.Max(right, x);
+                    top = Math.Min(top, y);
+                    bottom = Math.Max(bottom, y);
+                }
+            if (right < 0) return new Rect(0, 0, 1, 1);
+            return new Rect((double)left / width, (double)top / height, (double)(right - left + 1) / width, (double)(bottom - top + 1) / height);
+        }
+        catch (IOException)
+        {
+            return new Rect(0, 0, 1, 1);
+        }
+    }
+
     internal static BitmapSource? Mark(int devicePixels, Color ink, Color accent)
     {
         int size = MarkSizes.FirstOrDefault(s => s >= devicePixels, MarkSizes[^1]);

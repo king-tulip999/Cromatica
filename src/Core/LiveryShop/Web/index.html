@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Livery Shop</title>
+<script type="importmap">{"imports":{"three":"./three/build/three.module.js","three-mesh-bvh":"./three/addons/pathtracer/three-mesh-bvh.js","three/examples/jsm/postprocessing/Pass.js":"./three/addons/postprocessing/Pass.js"}}</script>
 <link rel="stylesheet" href="fonts.css">
 <style>
 /*
@@ -42,6 +43,7 @@ h2{font:700 17px/1.1 "Barlow Condensed",sans-serif;margin:0 0 8px;letter-spacing
 .layers li[aria-selected=true]{background:var(--sel)}
 .layers .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .layers .sw{width:16px;height:16px;border-radius:4px;border:1px solid var(--line);flex:none}
+.layHead{display:flex;align-items:center;justify-content:space-between}.layHead h2{margin:0}
 .ico{width:34px;height:34px;border:0;background:none;border-radius:6px;display:grid;place-items:center;color:var(--mute);flex:none}
 .ico:hover{color:var(--ink)}.ico.off{opacity:.35}
 .ico svg{width:17px;height:17px}
@@ -118,6 +120,8 @@ details.more>.adds,details.more>.f{margin-top:6px}
 .modal .card{background:var(--panel);color:var(--ink);border-radius:14px;max-width:900px;width:100%;max-height:calc(100dvh - 32px);overflow-y:auto;padding:22px clamp(16px,4vw,28px);box-shadow:0 20px 60px rgba(0,0,0,.35)}
 .modal h1{font:800 30px/1.1 "Barlow Condensed",sans-serif;margin:6px 0 8px;text-wrap:balance}
 .modal p{margin:0 0 14px}
+.modal .card.render{max-width:min(1400px,calc((100dvh - 150px) * 16 / 9 + 56px));display:flex;flex-direction:column;overflow:hidden}
+.modal .card.render img{display:block;flex:0 1 auto;min-height:0;width:100%;height:auto;object-fit:contain;border-radius:8px;background:var(--stage)}
 .keysT{margin:20px 0 10px}
 .keys{display:grid;grid-template-columns:.8fr 1fr 1fr 1.3fr;gap:10px;align-items:start;margin-bottom:10px}
 @media(max-width:760px){.keys{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -135,6 +139,23 @@ details.more>.adds,details.more>.f{margin-top:6px}
 .starters canvas{width:100%;aspect-ratio:1;border-radius:6px;display:block}
 .vers{list-style:none;padding:0;margin:14px 0 0;display:flex;flex-direction:column;gap:8px}
 .vers li{display:flex;gap:6px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;padding:8px}
+.modal .card.livs{max-width:980px;display:flex;flex-direction:column;overflow:hidden}
+ul.livs{list-style:none;padding:2px;margin:6px 0 12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:10px;overflow-y:auto;min-height:0;flex:1 1 auto}
+ul.livs button{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:4px;width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+ul.livs button:hover,ul.livs button:focus-visible{border-color:var(--mute)}
+ul.livs img{display:block;width:100%;aspect-ratio:1;border-radius:6px;background:var(--stage);object-fit:cover}
+ul.livs b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ul.livs span{font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ul.livs .empty{grid-column:1/-1}
+.modal .card.start{max-width:980px;height:min(760px,calc(100dvh - 32px));display:flex;flex-direction:column;overflow:hidden}
+.start h2{font:800 22px/1.1 "Barlow Condensed",sans-serif;margin:4px 0 6px}
+ul.livs.stRes{grid-template-columns:repeat(auto-fill,minmax(128px,1fr));flex:none;overflow:visible;margin-bottom:14px}
+.stTop{display:flex;gap:8px;margin-bottom:8px}.stTop .btn{flex:none}
+.stFind{flex:1;min-width:0;min-height:36px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);padding:0 10px;font-size:15px}
+ul.stCars{list-style:none;padding:2px;margin:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px;overflow-y:auto;min-height:0;flex:1 1 auto;align-content:start}
+ul.stCars button{all:unset;box-sizing:border-box;cursor:pointer;display:block;width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:14px;font-weight:600;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ul.stCars button:hover,ul.stCars button:focus-visible{border-color:var(--mute)}
+ul.stCars .empty{grid-column:1/-1}
 .vers img{width:64px;height:64px;border-radius:6px;flex:none;background:var(--bg)}
 .vers .meta{flex:1}.vers .meta b{display:block}.vers .meta span{font-size:13px;color:var(--mute)}
 .howto{padding-left:20px;margin:0}.howto li{margin-bottom:10px}
@@ -164,10 +185,12 @@ code{font-size:12.5px;overflow-wrap:anywhere;background:var(--bg);padding:1px 4p
 .v3{position:absolute;inset:0;display:none}.v3.on{display:block}
 .v3 .v3ov{pointer-events:none}
 .v3bar{position:absolute;left:10px;top:10px;right:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;pointer-events:none}.v3bar>*{pointer-events:auto}
-.v3hint{position:absolute;right:12px;bottom:16px;color:var(--mute);font-size:12px;pointer-events:none}
+.v3hint{position:absolute;right:12px;bottom:56px;color:var(--mute);font-size:12px;pointer-events:none}
 .v3empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:20px}.v3empty p{margin:0}
-.v3busy{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:var(--stage);z-index:3}.v3busyCard{display:flex;flex-direction:column;align-items:center;gap:8px;width:min(420px,80%);text-align:center}.v3busyCard>span:first-child{font-size:18px;font-weight:600}.v3busyTip{margin-top:6px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--mute);font-size:13px;line-height:1.4}.v3busyBar{position:relative;align-self:stretch;height:4px;margin-top:10px;border-radius:2px;background:var(--line);overflow:hidden}.v3busyBar i{position:absolute;top:0;bottom:0;left:0;width:35%;border-radius:2px;background:var(--accent);animation:v3busyBar 1.2s ease-in-out infinite}@keyframes v3busyBar{from{transform:translateX(-100%)}to{transform:translateX(290%)}}.v3busyBar.on i{animation:none;transform:none;width:0;transition:width .25s ease-out}.v3job{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:min(380px,80%);display:flex;flex-direction:column;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;z-index:2}.v3jobTop{display:flex;justify-content:space-between;gap:8px;font-weight:600}.v3jobTime{font-variant-numeric:tabular-nums;color:var(--mute);font-weight:400}.v3job .v3busyBar{margin-top:0}@media(prefers-reduced-motion:reduce){.v3busyBar i{animation:none;width:100%}}
-.stage>.hud,.stage>.toast{z-index:3}
+.v3busy{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:var(--stage);z-index:3}.v3busyCard{display:flex;flex-direction:column;align-items:center;gap:8px;width:min(420px,80%);text-align:center}.v3busyCard>span:first-child{font-size:18px;font-weight:600}.v3busyTip{margin-top:6px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--mute);font-size:13px;line-height:1.4}.v3busyBar{position:relative;align-self:stretch;height:4px;margin-top:10px;border-radius:2px;background:var(--line);overflow:hidden}.v3busyBar i{position:absolute;top:0;bottom:0;left:0;width:35%;border-radius:2px;background:var(--accent);animation:v3busyBar 1.2s ease-in-out infinite}@keyframes v3busyBar{from{transform:translateX(-100%)}to{transform:translateX(290%)}}.v3busyBar.on i{animation:none;transform:none;width:0;transition:width .25s ease-out}.v3job{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:min(380px,80%);display:flex;flex-direction:column;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;z-index:2}.v3jobTop{display:flex;justify-content:space-between;gap:8px;font-weight:600}.v3jobTime{font-variant-numeric:tabular-nums;color:var(--mute);font-weight:400}.v3job .v3busyBar{margin-top:0}
+.v3slow{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:min(420px,80%);display:flex;flex-direction:column;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;z-index:3}
+.v3slowBtns{display:flex;justify-content:flex-end;gap:8px}@media(prefers-reduced-motion:reduce){.v3busyBar i{animation:none;width:100%}}
+.stage>.hud{z-index:3}.stage>.toast{z-index:30}
 .stage.is3d:not(.split) #cv,.stage.is3d:not(.split) .qbar,.stage.is3d:not(.split) .v2only:not(.hud *){display:none!important}
 .stage.split #cv{width:calc(var(--split,50%) - 3px)!important}
 .stage.split .v3{left:calc(var(--split,50%) + 3px)}
@@ -187,16 +210,18 @@ code{font-size:12.5px;overflow-wrap:anywhere;background:var(--bg);padding:1px 4p
 .v3mhead{display:flex;align-items:center;gap:8px;flex:none;margin-bottom:2px}.v3mhead h3{margin:2px 6px}
 .v3find{display:flex;align-items:center;gap:6px;margin-left:auto;width:240px;max-width:50%;height:28px;padding:0 8px;border:1px solid var(--line);border-radius:8px;color:var(--mute)}.v3find:focus-within{border-color:var(--accent)}.v3find svg{width:15px;height:15px;flex:none}.v3find input{border:0;background:transparent;color:var(--ink);flex:1;min-width:0;font:inherit;outline:none;padding:0}
 .v3menu h3{margin:2px 6px 4px;font-size:14px}.v3menu .note{margin:2px 6px}
+.v3part{margin:12px 6px 0;font-size:13px;font-weight:600;color:var(--ink)}.v3part:first-child{margin-top:4px}
 .v3sec{margin:8px 6px 2px;font-size:11.5px;font-weight:600;color:var(--mute)}
 .v3pic{display:block;width:100%;aspect-ratio:2.7;border-radius:6px;overflow:hidden;background:color-mix(in srgb,var(--ink) 5%,transparent)}.v3pic img{display:block;width:100%;height:100%;object-fit:contain}
-.v3get .v3pic img{filter:grayscale(1);opacity:.4}.v3get b{color:var(--mute)}
-.v3grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:4px}
-.v3row{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:4px;padding:6px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--line) 60%,transparent);border:0;border-radius:6px;background:none;color:var(--ink);text-align:left;font:inherit;width:100%}
-button.v3row{cursor:pointer}button.v3row:hover,.v3ver:hover{background:color-mix(in srgb,var(--ink) 8%,transparent)}
-.v3row[aria-current=true]{background:var(--sel);box-shadow:inset 3px 0 0 var(--accent),inset 0 0 0 1px var(--accent)}
-.v3row b{font-weight:500;line-height:17px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-width:0}.v3sz{color:var(--mute);font-size:12px;flex:none}
+.v3get b{color:var(--mute)}
+.v3grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px}
+.v3row{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);text-align:center;font:inherit;width:100%}
+button.v3row,.v3have{cursor:pointer}button.v3row:hover,.v3have:hover{border-color:var(--mute)}.v3ver:hover{background:color-mix(in srgb,var(--ink) 8%,transparent)}
+.v3row[aria-current=true]{background:var(--sel);border-color:var(--accent)}
+.v3row b{font-size:14px;font-weight:600;line-height:17px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-width:0}.v3sz{color:var(--mute);font-size:12px;flex:none}
 .v3menu .v3row .btn{min-height:24px!important;padding:0 8px!important;font-size:12px!important;flex:none}
-.v3tpl.chk{display:flex;margin:0 6px 4px;min-height:28px;font-size:12.5px}
+.v3foot{display:flex;align-items:center;justify-content:center;gap:12px;width:100%}
+.v3t{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink);cursor:pointer;padding:2px 0}.v3t input{width:15px;height:15px;margin:0;accent-color:var(--accent);cursor:pointer}
 .v3acts{display:flex;gap:6px;margin:0 6px 4px;flex-wrap:wrap}
 .v3ver{display:flex;gap:8px;align-items:center;padding:4px 6px;border:0;border-radius:6px;background:none;color:var(--ink);text-align:left;font:inherit;width:100%;cursor:pointer}
 .v3ver img,.v3ver i{width:40px;height:40px;border-radius:6px;object-fit:cover;background:var(--bg);flex:none}
@@ -372,7 +397,7 @@ details.more{margin-top:6px!important}details.more>summary{min-height:28px!impor
 </aside>
 <aside class="lay" id="layP">
  <section>
-  <h2 title="Top of the list is on top of the car">Layers</h2>
+  <div class="layHead"><h2 title="Top of the list is on top of the car">Layers</h2><button class="ico" id="newGroup" aria-label="New group" title="New group from the selected layers (Ctrl+G)"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h5l1.5 1.5H16V14H2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 8.5v4M7 10.5h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
   <ul class="layers" id="layers"></ul>
  </section>
 </aside>
@@ -389,7 +414,7 @@ details.more{margin-top:6px!important}details.more>summary{min-height:28px!impor
  <div class="hud">
   <span class="vmode tb" role="group" aria-label="View"><button class="btn" id="v2dB" aria-pressed="true" title="Flat paint sheet (2)">2D</button><button class="btn" id="v3B" aria-pressed="false" title="Paint on the 3D car (3)">3D</button><button class="btn" id="vbB" aria-pressed="false" title="Sheet and car side by side, both editable (4)">Both</button></span>
   <span class="tb" role="group" aria-label="Sheet"><button class="btn ib" id="fitB" aria-label="Fit" title="Fit the whole sheet on screen (0)"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 6.5v-4h4M11.5 2.5h4v4M15.5 11.5v4h-4M6.5 15.5h-4v-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="btn ib v2only" id="rotB" aria-label="Rotate" title="Turn the sheet a quarter turn (R)"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M14.5 9.5a5.5 5.5 0 11-2-4.3M13 2v3.5H9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="btn zoom v2only" id="zoomL" aria-haspopup="menu" title="Zoom"><span id="zoomV">100%</span><svg class="dd" viewBox="0 0 18 18" aria-hidden="true"><path d="M5 7.5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="btn ib v2only" id="panB" aria-pressed="false" aria-label="Pan" title="Drag to move around the sheet"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2v14M2 9h14M9 2L7 4M9 2l2 2M9 16l-2-2M9 16l2-2M2 9l2-2M2 9l2 2M16 9l-2-2M16 9l-2 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span>
-  <span class="tb" role="group" aria-label="Guides"><button class="btn ib" id="tplB" aria-pressed="true" aria-label="Template" title="Show or hide the template wireframe (T)"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 12.5l2.5-5h9l2.5 5zM6 7.5l1-3h4l1 3M2 12.5h14M5.5 12.5v2M12.5 12.5v2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="btn ib v2only" id="seamB" aria-pressed="false" aria-label="Mirror guide" title="Show where the selected shapes land on the other side of the car. Click again for top / bottom"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2v14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 2"/><path d="M6.5 5L2.5 9l4 4zM11.5 5l4 4-4 4z" fill="currentColor"/></svg></button><button class="btn ib" id="rulB" aria-pressed="false" aria-label="Rulers" title="Show rulers and guide lines (on the car too). Drag from a ruler on the flat sheet to add a guide; drag a guide back onto its ruler to remove it"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M1.5 12.5l11-11 4 4-11 11zM5 9l1.5 1.5M7.5 6.5L9 8M10 4l1.5 1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="btn ib" id="gridB" aria-pressed="false" aria-label="Grid" title="Show a grid and snap moved shapes to it"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 2.5h13v13h-13zM2.5 7h13M2.5 11h13M7 2.5v13M11 2.5v13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><select id="gridS" class="hidden" title="Grid size"><option value="16">16 px</option><option value="32">32 px</option><option value="64">64 px</option><option value="128">128 px</option><option value="256">256 px</option></select><button class="btn ib" id="finB" aria-pressed="false" aria-label="Finish view" title="See the shine map: red = metallic, green = roughness, blue = clearcoat (F)"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 1.5l1.8 5.7 5.7 1.8-5.7 1.8L9 16.5l-1.8-5.7L1.5 9l5.7-1.8z" fill="currentColor"/></svg></button></span>
+  <span class="tb" role="group" aria-label="Guides"><button class="btn ib" id="tplB" aria-pressed="true" aria-label="Template" title="Show or hide the template guides (T)"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 12.5l2.5-5h9l2.5 5zM6 7.5l1-3h4l1 3M2 12.5h14M5.5 12.5v2M12.5 12.5v2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="btn ib v2only" id="seamB" aria-pressed="false" aria-label="Mirror guide" title="Show where the selected shapes land on the other side of the car. Click again for top / bottom"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2v14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 2"/><path d="M6.5 5L2.5 9l4 4zM11.5 5l4 4-4 4z" fill="currentColor"/></svg></button><button class="btn ib" id="rulB" aria-pressed="false" aria-label="Rulers" title="Show rulers and guide lines (on the car too). Drag from a ruler on the flat sheet to add a guide; drag a guide back onto its ruler to remove it"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M1.5 12.5l11-11 4 4-11 11zM5 9l1.5 1.5M7.5 6.5L9 8M10 4l1.5 1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="btn ib" id="gridB" aria-pressed="false" aria-label="Grid" title="Show a grid and snap moved shapes to it"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 2.5h13v13h-13zM2.5 7h13M2.5 11h13M7 2.5v13M11 2.5v13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><select id="gridS" class="hidden" title="Grid size"><option value="16">16 px</option><option value="32">32 px</option><option value="64">64 px</option><option value="128">128 px</option><option value="256">256 px</option></select><button class="btn ib" id="finB" aria-pressed="false" aria-label="Finish view" title="See the shine map: red = metallic, green = roughness, blue = clearcoat (F)"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 1.5l1.8 5.7 5.7 1.8-5.7 1.8L9 16.5l-1.8-5.7L1.5 9l5.7-1.8z" fill="currentColor"/></svg></button></span>
   <span id="penHud" class="hidden" style="display:inline-flex;gap:6px;flex-wrap:wrap"><button class="btn" id="penClose">Close shape</button><button class="btn" id="penLine">Finish as line</button><button class="btn" id="penCancel">Cancel</button></span>
  </div>
 </div>
@@ -404,12 +429,14 @@ details.more{margin-top:6px!important}details.more>summary{min-height:28px!impor
  <div class="pane" data-pane="layer"><section id="props"></section></div>
  <div class="pane hidden" data-pane="car">
   <section>
+   <h2>Livery</h2>
+   <div class="row"><button class="btn" id="livB" title="Open a whole paint: yours, a team's or one Trading Paints downloaded">Load livery</button></div>
+  </section>
+  <section>
    <h2>Template</h2>
-   <div class="row"><button class="btn hostOnly hidden" id="tplGet" title="Download the paint template from iRacing">Get template</button><button class="btn" id="tplPick" title="Load the car's paint template from iRacing">Load car template</button></div>
+   <div class="row"><button class="btn hostOnly hidden" id="tplGet" title="Download the paint template from iRacing">Get iRacing template</button><button class="btn webOnly" id="tplPick" title="Load the car's paint template file">Load car template</button><button class="btn hidden" id="tplAlt">Pick a template file</button></div>
    <input type="file" id="tplFile" accept=".psd,.tga,.png,.jpg,.jpeg,.webp" class="hidden">
    <p class="note" id="tplName"></p>
-   <div class="f" style="margin-top:8px"><label class="w">Overlay strength<input type="range" id="tplOp" min="0.05" max="1" step="0.05" value="0.7"></label></div>
-   <ul class="tl hidden" id="tplList"></ul>
    <p class="note" id="tplNote">No template yet, so a grid is shown. Get one from iRacing (My Content → Car Manager → Download Template) or the Trading Paints car templates page.</p>
   </section>
   <section>
@@ -485,7 +512,7 @@ details.more{margin-top:6px!important}details.more>summary{min-height:28px!impor
    </div>
    <p class="note">Your customer ID names the files so iRacing finds them. It's on your iRacing account page.</p>
    <p>Load its paint template from iRacing so your design lines up.</p>
-   <div class="row" style="justify-content:center"><button class="btn hostOnly hidden" id="wzGet" title="Download the paint template from iRacing">Get template</button><button class="btn" id="wzTpl">Load template</button></div>
+   <div class="row" style="justify-content:center"><button class="btn hostOnly hidden" id="wzGet" title="Download the paint template from iRacing">Get iRacing template</button><button class="btn webOnly" id="wzTpl">Load template</button><button class="btn hidden" id="wzAlt">Pick a template file</button><button class="btn" id="wzLiv" title="Start from a whole paint: yours, a team's or one Trading Paints downloaded">Load livery</button></div>
    <p class="note" id="wzTplNote" style="text-align:center"></p>
   </div>
   <div data-step="3" class="hidden">
@@ -505,6 +532,15 @@ details.more{margin-top:6px!important}details.more>summary{min-height:28px!impor
  </div>
 </div>
 
+<div class="modal hidden" id="startM" role="dialog" aria-modal="true" aria-labelledby="stNewT">
+ <div class="card start">
+  <div id="stResW" class="hidden"><h2>Continue</h2><ul class="livs stRes" id="stRes"></ul></div>
+  <h2 id="stNewT">New design</h2>
+  <div class="stTop"><input type="search" class="stFind" id="stFind" placeholder="Search cars" aria-label="Search cars"><button class="btn" id="stBlank">Start blank</button></div>
+  <ul class="stCars" id="stCars"></ul>
+ </div>
+</div>
+
 <div class="modal hidden" id="verM" role="dialog" aria-modal="true" aria-labelledby="verT">
  <div class="card">
   <h1 id="verT">Versions</h1>
@@ -513,6 +549,23 @@ details.more{margin-top:6px!important}details.more>summary{min-height:28px!impor
   <div class="row" style="margin:6px 0 10px"><button class="btn" id="verImp" title="Version or project files (.json) from Export or Save project">Import versions…</button><button class="btn hidden" id="verDir" title="Each version is a file there: delete, back up or copy them in File Explorer">Open versions folder</button></div>
   <ul class="vers" id="verList"></ul>
   <div class="wzNav"><span style="flex:1"></span><button class="btn" data-close>Close</button></div>
+ </div>
+</div>
+
+<div class="modal hidden" id="livM" role="dialog" aria-modal="true" aria-labelledby="livT">
+ <div class="card livs">
+  <h1 id="livT">Paints on this PC</h1>
+  <p class="note" id="livWhere"></p>
+  <ul class="livs" id="livList"></ul>
+  <div class="wzNav"><label class="chk" id="livKeepL"><input type="checkbox" id="livKeep">Keep my current layers</label><span style="flex:1"></span><button class="btn" id="livPick" title="A car_ID.tga paint file, with its car_spec_ID.tga if you have it. Nothing is saved to iRacing.">Open without saving</button><button class="btn" id="livAdd" title="A car_ID.tga paint file, with its car_spec_ID.tga if you have it. It replaces your paint for this car in iRacing.">Add a livery</button><button class="btn" data-close>Close</button></div>
+ </div>
+</div>
+
+<div class="modal hidden" id="renderM" role="dialog" aria-modal="true" aria-labelledby="renderT">
+ <div class="card render">
+  <h1 id="renderT">Blender render</h1>
+  <img id="renderImg" alt="">
+  <div class="wzNav"><span style="flex:1"></span><button class="btn" data-close>Close</button><button class="btn primary" id="renderSave">Save picture</button></div>
  </div>
 </div>
 
@@ -525,7 +578,7 @@ details.more{margin-top:6px!important}details.more>summary{min-height:28px!impor
    <section id="h-start"><h2>Getting started</h2><ol class="hlist">
     <li>Press <b>New design</b>.</li>
     <li>Type your iRacing customer ID. It names your paint files so iRacing finds them. You'll find it on your iRacing account page.</li>
-    <li>Press <b>Get template</b>. Livrea downloads the car's paint template from iRacing so your design lines up with the car's panels.</li>
+    <li>Press <b>Get iRacing template</b>. Livrea downloads the car's paint template from iRacing so your design lines up with the car's panels.</li>
     <li>Pick your three team colors and a starting design, then press <b>Start painting</b>. Press <b>Skip setup</b> to start with an empty car.</li>
     <li>Add shapes, text, numbers and logos from the left and drag them onto the car.</li>
     <li>Your paint is saved into iRacing as you work. In a session it reloads on your car straight away.</li>
@@ -569,7 +622,7 @@ details.more{margin-top:6px!important}details.more>summary{min-height:28px!impor
     <li>Double-click a layer to rename it. Right-click for more: group, merge, mirror, and send to front or back.</li>
    </ul></section>
    <section id="h-car"><h2>Car tab</h2><ul class="hlist">
-    <li><b>Template:</b> tick a template layer to see it as a guide. Guides are never exported. <b>Add</b> copies a template layer into your paint so it does get exported. Press <kbd>T</kbd> to hide the guides.</li>
+    <li><b>Template:</b> its layers load into the Layers list in the template's own groups. Layers in its guide groups (Turn off before exporting, spec map) show while you paint and are never exported; the rest export when shown. Press <kbd>T</kbd> to hide the guides.</li>
     <li><b>Base paint:</b> the color and finish under everything.</li>
    </ul></section>
    <section id="h-3d"><h2>3D view</h2><ul class="hlist">
@@ -634,10 +687,12 @@ details.more{margin-top:6px!important}details.more>summary{min-height:28px!impor
 
 <input type="file" id="imgFile" accept="image/*,.svg,.tga" class="hidden">
 <input type="file" id="importFile" accept="image/*,.svg,.tga,.psd" multiple class="hidden">
+<input type="file" id="livFile" accept=".tga" multiple class="hidden">
 <input type="file" id="fontFile" accept=".ttf,.otf,.woff,.woff2" class="hidden">
 <input type="file" id="projFile" accept=".json,application/json" class="hidden">
 <input type="file" id="verFile" accept=".json,application/json" multiple class="hidden">
 
+<script src="colorpick.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s), D=Math.PI/180, TAU=Math.PI*2;
@@ -813,7 +868,7 @@ async function ensurePaint(){
  await Promise.all([...doc.layers.filter(l=>l.type==='paint'&&l.src&&assets[l.src]).map(l=>loadPaint(l.src)),...doc.layers.filter(l=>l.mask&&assets[l.mask]).map(l=>loadPaint(l.mask)),...pics.map(im=>im.complete?null:im.decode().catch(()=>{}))]);
  return doc.layers.every(l=>l.type==='image'?!!imgs[l.src]?.naturalWidth:l.type!=='paint'||!l.src||!!pcs[l.src])
 }
-let thumbing=false;
+let thumbing=false,guideView=false;
 function pathText(c,L,P,spec){
  const fl=flipOf(P);let pts=flatPts(P).map(([x,y])=>l2d(P,x*fl[0],y*fl[1]));if(P.closed&&!P.bez&&pts.length>2)pts.push(pts[0]);if(L.pathFlip)pts.reverse();
  L.x=P.x;L.y=P.y;L.rot=P.rot;L.skew=P.skew;L.w=P.w;
@@ -844,7 +899,7 @@ function drawBody(c,L,spec,whole){
  const sc=spec?specColor(L):null,w=L.w,h=L.h,fillOf=(cw,ch)=>sc||grad(c,L,cw,ch);
  c.globalAlpha=whole?1:L.opacity;c.strokeStyle=sc||C(L.stroke);c.lineJoin='round';c.lineCap='round';c.lineWidth=L.sw;
  const shadow=on=>{if(on&&L.sh&&!spec){c.shadowColor=hexA(C(L.shc),L.sha);c.shadowBlur=L.shb*k;c.shadowOffsetX=L.shx*k;c.shadowOffsetY=L.shy*k}else{c.shadowColor='rgba(0,0,0,0)';c.shadowBlur=0;c.shadowOffsetX=0;c.shadowOffsetY=0}};
- if(L.type==='image'){const im=imgs[L.src];if(im&&im.naturalWidth){shadow(true);c.drawImage(sc?tinted(im,sc,'i'+L.src):L.tint?tinted(im,C(L.fill),'i'+L.src):L.recolor?recolored(im,L.src):im,-w/2,-h/2,w,h);shadow(false)}}
+ if(L.type==='image'){const im=imgs[L.src];if(im&&im.naturalWidth){shadow(true);c.drawImage(sc?tinted(im,sc,'i'+L.src):L.tint?tinted(im,C(L.fill),'i'+L.src):L.recolor?(thumbing?recoloredSmall(im,L.src):recolored(im,L.src)):im,-w/2,-h/2,w,h);shadow(false)}}
  else if(L.type==='text'&&L.arc){wantFont(L);arcText(c,L,sc,shadow)}
  else if(L.type==='text'){
   wantFont(L);const{t,tw,th,sx,sy,ox,oy}=textFit(c,L);
@@ -931,6 +986,8 @@ function isColourMask(src){
  for(let i=0;i<d.length;i+=4){if(d[i+3]<128)continue;seen++;const a=[d[i],d[i+1],d[i+2]].sort((p,q)=>q-p);if(a[0]>=120&&a[1]<=80)pure++}
  v=seen>0&&pure/seen>=.75;colourMaskSeen.set(src,v);return v;
 }
+const rcSmall=new Map();
+function recoloredSmall(im,key){if(!isColourMask(im))return im;const k=key+doc.team.join();let c=rcSmall.get(k);if(c)return c;c=recolorCanvas(im,256,256);if(rcSmall.size>200)rcSmall.clear();rcSmall.set(k,c);return c}
 function recolored(im,key){if(!isColourMask(im))return im;const k=key+doc.team.join();let c=rcCache.get(k);if(c)return c;c=recolorCanvas(im,im.naturalWidth||im.width,im.naturalHeight||im.height);if(rcCache.size>6)rcCache.clear();rcCache.set(k,c);return c}
 function arcPass(c,L){
  const t=[...(L.text||' ')],fs=Math.max(4,L.h*.8);c.font=fontStr(L,fs);c.letterSpacing='0px';c.textAlign='center';c.textBaseline='alphabetic';
@@ -956,7 +1013,7 @@ function lookKey(L){
 }
 const filterOf=L=>[L.blur>0?`blur(${L.blur*RS}px)`:'',(L.hue||0)?`hue-rotate(${L.hue}deg)`:'',(L.sat??1)!==1?`saturate(${L.sat})`:'',(L.bri??1)!==1?`brightness(${L.bri})`:'',(L.con??1)!==1?`contrast(${L.con})`:''].filter(Boolean).join(' ')||'none';
 function looks(L){
- const key=lookKey(L),got=key&&lookCache.get(L.id);if(got&&got.key===key)return got.c;
+ const key=lookKey(L),slot=L.id+'x'+RS,got=key&&lookCache.get(slot);if(got&&got.key===key){lookCache.delete(slot);lookCache.set(slot,got);return got.c}
  const a=sheetBuf(0);drawLayer(a,{...L,opacity:1},false);let cur=a.canvas;
  if(adjusted(L)){const b=sheetBuf(1);b.filter=filterOf(L);b.drawImage(cur,0,0,S,S);b.filter='none';cur=b.canvas}
  if(L.ovl&&L.ova>0){const o=cur.getContext('2d');o.save();o.setTransform(1,0,0,1,0,0);o.globalCompositeOperation='source-atop';o.globalAlpha=Math.min(1,L.ova);o.fillStyle=C(L.ovc);o.fillRect(0,0,cur.width,cur.height);o.restore()}
@@ -973,11 +1030,12 @@ function looks(L){
  }
  if(!key)return cur;
  const keep=document.createElement('canvas');keep.width=keep.height=S*RS;keep.getContext('2d').drawImage(cur,0,0);
- lookCache.delete(L.id);lookCache.set(L.id,{key,c:keep});if(lookCache.size>6)lookCache.delete(lookCache.keys().next().value);return keep;
+ const old=lookCache.get(slot);if(old)old.c.width=0;lookCache.delete(slot);lookCache.set(slot,{key,c:keep,u:RS*RS});let used=0;for(const v of lookCache.values())used+=v.u;for(const [k,v] of lookCache){if(used<=32||k===slot)break;used-=v.u;v.c.width=0;lookCache.delete(k)}return keep;
 }
 const adjFilter=L=>[(L.hue||0)?`hue-rotate(${L.hue}deg)`:'',(L.sat??1)!==1?`saturate(${L.sat})`:'',(L.bri??1)!==1?`brightness(${L.bri})`:'',(L.con??1)!==1?`contrast(${L.con})`:'',L.gray>0?`grayscale(${L.gray})`:'',L.inv?'invert(1)':''].filter(Boolean).join(' ')||'none';
 function adjustBelow(c,L){const f=adjFilter(L);if(f==='none'||!(L.opacity>0))return;c.save();c.setTransform(1,0,0,1,0,0);c.filter=f;c.globalAlpha=L.opacity;c.globalCompositeOperation='source-atop';c.drawImage(c.canvas,0,0);c.restore()}
 function put(c,L,spec,clipped,noBlend){
+ if(L.guide&&!(guideView&&tpl.show))return;
  if(L.type==='adjust'){if(!spec)adjustBelow(c,L);return}
  if(!looked(L,spec)){if(clipped){c.save();c.globalCompositeOperation='source-atop';drawLayer(c,L,spec);c.restore()}else drawLayer(c,L,spec);return}
  const img=looks(L),mode=blendOf(L,spec);c.save();c.globalAlpha=L.opacity;
@@ -1069,8 +1127,8 @@ function fit(){if(v3&&v3.on){v3.frame();if(viewMode==='3d')return}if(!W)return;v
 let checker=null,rafQ=false;function draw(){if(rafQ)return;rafQ=true;requestAnimationFrame(()=>{rafQ=false;drawNow()})}
 function drawTpl(c,z,grid){
  c.save();c.beginPath();c.rect(0,0,S,S);c.clip();
- if(tpl.layers.length){for(const l of tpl.layers)if(l.on){c.globalAlpha=/wire|guide|line|mask|stencil/i.test(l.name)?tpl.op:1;c.drawImage(l.canvas,l.left,l.top)}c.globalAlpha=1}
- else if(grid){c.globalAlpha=tpl.op*.5;c.strokeStyle='#808080';c.lineWidth=1/z;c.beginPath();for(let i=S/16;i<S;i+=S/16){c.moveTo(i,0);c.lineTo(i,S);c.moveTo(0,i);c.lineTo(S,i)}c.stroke();c.lineWidth=2/z;c.beginPath();c.moveTo(S/2,0);c.lineTo(S/2,S);c.moveTo(0,S/2);c.lineTo(S,S/2);c.stroke()}
+ if(doc.layers.some(l=>l.tpl)){guideView=true;try{for(const L of doc.layers)if(L.guide&&!L.hidden&&!groupHidden(L))put(c,L,false)}finally{guideView=false}}
+ else if(grid&&!tpl.layers.length){c.globalAlpha=tpl.op*.5;c.strokeStyle='#808080';c.lineWidth=1/z;c.beginPath();for(let i=S/16;i<S;i+=S/16){c.moveTo(i,0);c.lineTo(i,S);c.moveTo(0,i);c.lineTo(S,i)}c.stroke();c.lineWidth=2/z;c.beginPath();c.moveTo(S/2,0);c.lineTo(S/2,S);c.moveTo(0,S/2);c.lineTo(S,S/2);c.stroke()}
  c.restore();
 }
 function editOverlay(ctx,in3){
@@ -1117,13 +1175,14 @@ function editOverlay(ctx,in3){
  if(tool==='clone'&&cloneSrc){let p=d2s(...cloneSrc);if(cloneOff&&hv){const[hx,hy]=s2d(...hv);p=d2s(hx+cloneOff[0],hy+cloneOff[1])}ctx.lineWidth=1.5;ctx.strokeStyle='#fff';ctx.beginPath();ctx.moveTo(p[0]-9,p[1]);ctx.lineTo(p[0]+9,p[1]);ctx.moveTo(p[0],p[1]-9);ctx.lineTo(p[0],p[1]+9);ctx.stroke();ctx.strokeStyle='rgba(0,0,0,.7)';ctx.beginPath();ctx.arc(p[0],p[1],Math.max(4,brush.size/2*view.z),0,TAU);ctx.stroke()}
 }
 function drawNow(){
+ rebuildNow();
  if(v3&&v3.on){v3.redraw();if(viewMode==='3d')return}
  if(!W)return;
  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.height);
  ctx.setTransform(dpr*view.z,0,0,dpr*view.z,dpr*view.x,dpr*view.y);if(view.r){ctx.translate(S/2,S/2);ctx.rotate(view.r*Math.PI/2);ctx.translate(-S/2,-S/2)}
  ctx.shadowColor='rgba(0,0,0,.25)';ctx.shadowBlur=24*dpr;ctx.fillStyle='#000';ctx.fillRect(0,0,S,S);ctx.shadowColor='rgba(0,0,0,0)';ctx.shadowBlur=0;if(doc.clearBase){ctx.fillStyle=checker||(checker=ctx.createPattern((()=>{const t=document.createElement('canvas');t.width=t.height=2;const g=t.getContext('2d');g.fillStyle='#cfcfcf';g.fillRect(0,0,2,2);g.fillStyle='#a8a8a8';g.fillRect(0,0,1,1);g.fillRect(1,1,1,1);return t})(),'repeat'));ctx.save();ctx.scale(S/64,S/64);ctx.fillRect(0,0,64,64);ctx.restore()}
- ctx.imageSmoothingQuality='high';paint(ctx,finView?'spec':'color');
- if(tpl.show)drawTpl(ctx,view.z,true);
+ ctx.imageSmoothingQuality='high';guideView=true;try{paint(ctx,finView?'spec':'color')}finally{guideView=false}
+ if(tpl.show&&!doc.layers.some(l=>l.tpl))drawTpl(ctx,view.z,true);
  if(grid.on&&grid.size*view.z>=6){ctx.save();ctx.strokeStyle='rgba(0,170,255,.28)';ctx.lineWidth=1/view.z;ctx.beginPath();for(let v=grid.size;v<S;v+=grid.size){ctx.moveTo(v,0);ctx.lineTo(v,S);ctx.moveTo(0,v);ctx.lineTo(S,v)}ctx.stroke();ctx.restore()}
  if(ants){ctx.save();ctx.lineWidth=1.2/view.z;ctx.strokeStyle='#fff';ctx.stroke(ants);ctx.setLineDash([4/view.z,4/view.z]);ctx.strokeStyle='#000';ctx.stroke(ants);ctx.restore()}
  ctx.setTransform(dpr,0,0,dpr,0,0);
@@ -1175,7 +1234,7 @@ function prune(){
  for(const id in assets)if(!id.startsWith('font:')&&!refs.has(id)){delete assets[id];delete pcs[id];delete pcLoad[id];delete imgs[id]}
 }
 function usedAssets(){const o={};for(const l of doc.layers){if((l.type==='image'||l.type==='paint')&&assets[l.src])o[l.src]=assets[l.src];if(l.mask&&assets[l.mask])o[l.mask]=assets[l.mask];if(l.decal&&assets[l.decal.src])o[l.decal.src]=assets[l.decal.src]}for(const f of doc.fonts)if(assets['font:'+f])o['font:'+f]=assets['font:'+f];return o}
-function store(){clearTimeout(storeT);storeT=setTimeout(()=>{const d={...JSON.parse(snap()),assets:usedAssets()};kv('project',d).catch(()=>{try{localStorage.setItem('liveryshop',JSON.stringify({...d,assets:{}}))}catch(e){}})},700)}
+function store(){clearTimeout(storeT);storeT=setTimeout(async()=>{if(painting()){store();return}await assetsReady();const d={...JSON.parse(snap()),assets:usedAssets()};kv('project',d).catch(()=>{try{localStorage.setItem('liveryshop',JSON.stringify({...d,assets:{}}))}catch(e){}})},700)}
 function loadImg(id){const im=new Image();im.onload=()=>{draw();ui()};im.src=assets[id];imgs[id]=im}
 function loadProject(o,sync=true){
  if(!o||!Array.isArray(o.layers))throw new Error('Not a Livery Shop project');
@@ -1210,7 +1269,7 @@ function nameHtml(n){const t=n.length>16?n.slice(-6):'';return`<span class="nm" 
 function ui(){
  if(tool==='select'&&sels.length===1&&sel&&sel.type==='paint'&&!sel.tight)tighten(sel);
  const list=$('#layers');
- dupNames();
+ syncTplOn();dupNames();
  const rev=[...doc.layers].reverse(),rows=[];
  for(let i=0;i<rev.length;i++){const l=rev[i],G=l.group&&doc.groups[l.group];
   if(G&&(i===0||rev[i-1].group!==l.group)){let n=1;while(i+n<rev.length&&rev[i+n].group===l.group)n++;const mem=rev.slice(i,i+n);
@@ -1297,7 +1356,7 @@ function multiProps(P){
  const n=sels.length,grouped=sels.some(l=>l.group),g0=sels[0].group,G=g0&&doc.groups[g0],whole=G&&sels.every(l=>l.group===g0)&&groupMembers(g0).every(l=>sels.includes(l));
  P.innerHTML=`${whole?`<h2>${esc(G.name)}</h2><div class="f"><label class="w">Group name<input type="text" data-gp="name" maxlength="40" value="${esc(G.name)}"></label><label class="w">Group opacity<input type="range" data-gp="opacity" min="0" max="1" step="0.05" value="${G.opacity??1}"></label><label class="w" title="How the whole group mixes with the layers under it">Group blend<select data-gp="blend">${Object.entries(BLENDS).map(([k,v])=>`<option value="${k}" ${(G.blend||'normal')===k?'selected':''}>${v}</option>`).join('')}</select></label></div>`:''}<h2>${n} layers selected</h2><div class="f"><label>Color for all<input type="color" data-m="fill" value="${esc(C(sel.fill))}"></label><label>Finish for all<select data-m="fin"><option value="">Choose…</option><option value="base">Same as base paint</option>${Object.entries(PRESETS).map(([k,v])=>`<option value="${k}">${v[0]}</option>`).join('')}</select></label><div class="chips" style="grid-column:1/-1">${chipRow('','data-mcol','')}</div></div>
  <p class="note" style="margin:12px 0 6px">Line up</p><div class="row"><button class="btn" data-al="l">Left</button><button class="btn" data-al="cx">Center</button><button class="btn" data-al="r">Right</button><button class="btn" data-al="t">Top</button><button class="btn" data-al="cy">Middle</button><button class="btn" data-al="b">Bottom</button>${n>2?'<button class="btn" data-al="dh">Space evenly ↔</button><button class="btn" data-al="dv">Space evenly ↕</button>':''}<button class="btn" data-al="sx">Center on sheet</button></div>
- <div class="row" style="margin-top:12px"><button class="btn" data-mo="group" title="Keep these together (Ctrl+G)">Group</button>${grouped?'<button class="btn" data-mo="ungroup">Ungroup</button>':''}<button class="btn" data-mo="mirrorX">Mirror copy</button><button class="btn" data-mo="dup">Duplicate</button><button class="btn danger" data-mo="del">Delete</button></div>
+ <div class="row" style="margin-top:12px">${whole?'':'<button class="btn" data-mo="group" title="Keep these together (Ctrl+G)">Group</button>'}${grouped?'<button class="btn" data-mo="ungroup" title="Remove the group and keep its layers">Ungroup</button>':''}<button class="btn" data-mo="mirrorX">Mirror copy</button><button class="btn" data-mo="dup">Duplicate</button><button class="btn danger" data-mo="del" title="${whole?'Delete the group and the layers in it':'Delete'}">${whole?'Delete group':'Delete'}</button></div>
  <p class="note" style="margin:12px 0 6px">Combine into one flat shape</p><div class="row"><button class="btn" data-mo="join" title="Merge them into one shape">Join</button><button class="btn" data-mo="cut" title="Cut the upper shapes out of the lowest one">Cut out</button><button class="btn" data-mo="overlap" title="Keep only where they all overlap">Keep overlap</button></div>
  <p class="note">Drag any of them to move them together. Drag a corner square to resize them together.</p>`;
 }
@@ -1367,17 +1426,20 @@ addEventListener('pointermove',e=>{
  if(!ldrag.on){ldrag.on=true;ldrag.li.classList.add('dragging')}
  e.preventDefault();
  document.querySelectorAll('#layers li').forEach(l=>l.classList.remove('drop-above','drop-below'));
- const t=document.elementFromPoint(e.clientX,e.clientY)?.closest('#layers li[data-id]');
- if(t&&t!==ldrag.li){const r=t.getBoundingClientRect(),above=e.clientY<r.top+r.height/2;t.classList.add(above?'drop-above':'drop-below');ldrag.target=+t.dataset.id;ldrag.above=above}else ldrag.target=null;
+ const t=document.elementFromPoint(e.clientX,e.clientY)?.closest('#layers li[data-id],#layers li.ghead');
+ ldrag.into=null;
+ if(t&&t.classList.contains('ghead')){t.classList.add('drop-below');ldrag.target=null;ldrag.into=t.dataset.g}
+ else if(t&&t!==ldrag.li){const r=t.getBoundingClientRect(),above=e.clientY<r.top+r.height/2;t.classList.add(above?'drop-above':'drop-below');ldrag.target=+t.dataset.id;ldrag.above=above}else ldrag.target=null;
 });
 addEventListener('pointerup',()=>{
  if(eyeDrag){eyeDrag=null;justDragged=true;setTimeout(()=>justDragged=false,50);commit();draw();return}
  if(!ldrag)return;const d=ldrag;ldrag=null;
  document.querySelectorAll('#layers li').forEach(l=>l.classList.remove('drop-above','drop-below','dragging'));
  if(!d.on)return;justDragged=true;setTimeout(()=>justDragged=false,50);
+ if(d.into&&doc.groups[d.into]){const M=doc.layers.find(l=>l.id===d.id);if(!M)return;doc.layers.splice(doc.layers.indexOf(M),1);let top=-1;doc.layers.forEach((l,k)=>{if(l.group===d.into)top=k});M.group=d.into;doc.layers.splice(top+1,0,M);commit();draw();return}
  if(d.target==null)return;
  const M=doc.layers.find(l=>l.id===d.id),T=doc.layers.find(l=>l.id===d.target);if(!M||!T)return;
- doc.layers.splice(doc.layers.indexOf(M),1);const ti=doc.layers.indexOf(T);doc.layers.splice(d.above?ti+1:ti,0,M);
+ doc.layers.splice(doc.layers.indexOf(M),1);const ti=doc.layers.indexOf(T);doc.layers.splice(d.above?ti+1:ti,0,M);M.group=T.group&&doc.groups[T.group]?T.group:null;
  if(doc.layers[0]===M)M.clip=false;commit();draw();
 });
 const SCALED=['w','h','sw','rad','ps','shb','shx','shy','pinw','ping','blkx','blky','gls','isb','isx','isy','blur','bevs','rtl','rtr','rbr','rbl'];
@@ -1472,6 +1534,8 @@ function align(a){
   else if(a==='t')L.y+=B[1]-b[1];else if(a==='b')L.y+=B[3]-b[3];else if(a==='cy')L.y+=(B[1]+B[3])/2-(b[1]+b[3])/2}
  commit();draw();
 }
+function newGroup(){if(!sels.length){toast('Select the layers to put in the group first.');return}multiOp('group')}
+$('#newGroup').addEventListener('click',newGroup);
 function multiOp(op){
  if(op==='join'||op==='cut'||op==='overlap'){combine(op);return}
  if(op==='raster'||op==='mergedown'||op==='mergevis'){merge(op);return}
@@ -1517,7 +1581,7 @@ function layerMenu(x,y,L){
  const items=[one&&['rename','Rename','F2'],['dup','Duplicate','Ctrl+D'],['mirrorX','Mirror copy','M'],['mirrorY','Mirror copy top / bottom',''],'-',
   sels.length>1&&['join','Join into one shape',''],sels.length>1&&['cut','Cut out of the lowest',''],'-',
   one&&one.type!=='adjust'&&!one.specOnly&&['raster','Turn into pixels',''],one&&['mergedown','Merge down','Ctrl+E'],['mergevis','Merge visible','Ctrl+Shift+E'],'-',
-  ['front','Bring to front',''],['back','Send to back',''],sels.length>1&&['group','Group','Ctrl+G'],grouped&&['ungroup','Ungroup',''],'-',
+  ['front','Bring to front',''],['back','Send to back',''],sels.length&&['group','Group','Ctrl+G'],grouped&&['ungroup','Ungroup',''],'-',
   ['eye',hid?'Show':'Hide',''],['lock',lk?'Unlock':'Lock',''],'-',['del','Delete','Del']].filter(Boolean).filter((x,i,a)=>!(x==='-'&&a[i-1]==='-'));
  const m=document.createElement('div');m.className='cmenu';m.setAttribute('role','menu');
  m.innerHTML=items.map(i=>i==='-'?'<hr>':`<button role="menuitem" data-m="${i[0]}" class="${i[0]==='del'?'danger':''}">${i[1]}<span>${i[2]}</span></button>`).join('');
@@ -1541,6 +1605,8 @@ function addImageAt(url,name,box){return new Promise(res=>{const id='a'+nid++;as
  im.onload=()=>{imgs[id]=im;const L=base('image',{name,src:id,svg:false,w:box.w,h:box.h,fill:'#888888'});L.x=box.x;L.y=box.y;doc.layers.push(L);res(L)};
  im.onerror=()=>res(null);im.src=url})}
 async function importFiles(files){
+ const liv=files.filter(f=>LIV_PAINT.test(f.name||'')||LIV_SPEC.test(f.name||''));
+ if(liv.length){await useLiveryFiles(liv,true);files=files.filter(f=>!liv.includes(f))}
  const made=[];
  for(const f of files){
   const ext=(f.name||'').split('.').pop().toLowerCase(),name=(f.name||'Pasted picture').replace(/\.[^.]+$/,'');
@@ -1606,7 +1672,7 @@ function toolNotes(){
   :t==='gradient'?`Drag across the sheet to paint a fade on ${p&&p.type==='paint'&&!p.specOnly?`“${p.name}”`:'a new brush layer'}. Hold Shift for straight angles.`:'';
  if(t==='eyedrop')$('#brushNote').textContent='';
  if(selMask&&BOX_TOOLS.has(t)&&t!=='eraser'||selMask&&t==='eraser'&&p&&p.type==='paint')$('#brushNote').textContent+=' Only inside the selection.';
- $('#fillNote').textContent=tpl.layers.some(l=>l.on)?'Click inside a panel of the template to fill it with a new shape. Tick the wireframe layer in the Car tab for the cleanest edges.':'No template layers are shown, so it fills the patch of matching color in your paint. Load the car’s template (Car tab) to fill its panels.';
+ $('#fillNote').textContent=tpl.layers.some(l=>l.on)?'Click inside a panel of the template to fill it with a new shape. Show the Wire layer in the Layers list for the cleanest edges.':'No template guide layers are shown, so it fills the patch of matching color in your paint. Load the car’s template (Car tab) to fill its panels.';
 }
 document.querySelectorAll('[data-tool]').forEach(b=>b.addEventListener('click',()=>setTool(b.dataset.tool)));
 $('#bFin').innerHTML=Object.entries(PRESETS).map(([k,v])=>`<option value="${k}">${v[0]}</option>`).join('');$('#bFin').value=brush.fin;
@@ -1699,6 +1765,7 @@ function stamp(x,y,p=1){
  const s=stroke;if(s.direct)return smear(x,y,p);
  const sbx=s.sb.getContext('2d'),[r,pa]=dabSize(p),a=brush.flow*pa,col=s.mask?'#ffffff':s.erase?'#000000':s.col,inner=r*Math.max(0,Math.min(.999,1-brush.soft));
  const put=(px,py)=>{
+  if(!s.mask)growBox(s,px,py,r*1.3+3);
   if(s.src){const d=Math.ceil(r*2)+2,D=Math.ceil(d*PR),t=scratch(6,D,D);t.drawImage(s.src,(px+s.off[0]-d/2)*PR,(py+s.off[1]-d/2)*PR,D,D,0,0,D,D);softDab(t,D,r*PR,a);sbx.drawImage(t.canvas,0,0,D,D,px-d/2,py-d/2,D/PR,D/PR);return}
   if(brush.tip==='spray'||brush.tip==='splatter'){const R=Math.random,sp=brush.tip==='spray',n=sp?Math.max(6,Math.round(r*.8)):3+Math.floor(R()*5);sbx.fillStyle=rgba(col,a);sbx.beginPath();
    for(let i=0;i<n;i++){const ang=R()*TAU,dd=r*(sp?Math.sqrt(R())*(R()*.5+.5):R()),rr=sp?Math.max(.5,r*.03):r*(.06+R()*.22),cx=px+Math.cos(ang)*dd,cy=py+Math.sin(ang)*dd;sbx.moveTo(cx+rr,cy);sbx.arc(cx,cy,rr,0,TAU)}sbx.fill();return}
@@ -1708,7 +1775,7 @@ function stamp(x,y,p=1){
  sbx.setTransform(PR,0,0,PR,0,0);put(x,y);if(!s.src)for(const q of mirrorPts(x,y))put(...q);
 }
 function smear(x,y,p){
- const s=stroke,[r,pa]=dabSize(p),k=brush.str*pa,q=s.live.width/S,d=Math.ceil((r*2+2)*q),R=r*q,X=x*q,Y=y*q,t=scratch(6,d,d);
+ const s=stroke,[r,pa]=dabSize(p);growBox(s,x,y,r+3);const k=brush.str*pa,q=s.live.width/S,d=Math.ceil((r*2+2)*q),R=r*q,X=x*q,Y=y*q,t=scratch(6,d,d);
  if(tool==='smudge')t.drawImage(s.live,s.px*q-d/2,s.py*q-d/2,d,d,0,0,d,d);
  else{t.filter=`blur(${Math.max(1,R*.3)}px)`;t.drawImage(s.live,X-d/2,Y-d/2,d,d,0,0,d,d);t.filter='none'}
  softDab(t,d,R,k);const m=scratch(7,d,d);m.fillStyle='#000';m.fillRect(0,0,d,d);softDab(m,d,R,k);
@@ -1716,16 +1783,27 @@ function smear(x,y,p){
  const lx=s.live.getContext('2d');lx.setTransform(1,0,0,1,0,0);lx.globalCompositeOperation='destination-out';lx.drawImage(m.canvas,0,0,d,d,X-d/2,Y-d/2,d,d);lx.globalCompositeOperation='lighter';lx.drawImage(t.canvas,0,0,d,d,X-d/2,Y-d/2,d,d);lx.globalCompositeOperation='source-over';s.px=x;s.py=y;
 }
 function strokeTo(dx,dy,pr=1,later){
- const s=stroke,d=Math.hypot(dx-s.lx,dy-s.ly),st=Math.max(1,brush.size*brush.space*(s.direct?.5:1)),n=Math.floor(d/st);
+ paintAt=performance.now();const s=stroke,d=Math.hypot(dx-s.lx,dy-s.ly),st=Math.max(1,brush.size*brush.space*(s.direct?.5:1)),n=Math.floor(d/st);
  for(let i=1;i<=n;i++){const t=i*st/d;stamp(s.lx+(dx-s.lx)*t,s.ly+(dy-s.ly)*t,s.lp+(pr-s.lp)*t)}
  if(n){const t=n*st/d;s.lx+=(dx-s.lx)*t;s.ly+=(dy-s.ly)*t;s.lp+=(pr-s.lp)*t}
  if(!later)s.direct?draw():rebuild();
 }
 function strokeJump(dx,dy,pr=1){if(!stroke)return;stroke.lx=dx;stroke.ly=dy;stroke.lp=pr;if(stroke.direct){stroke.px=dx;stroke.py=dy;draw();return}stamp(dx,dy,pr);rebuild()}
-function inArea(c){if(!selMask)return c;const w=c.width,h=c.height;if(!areaCan||areaCan.width!==w||areaCan.height!==h){areaCan=document.createElement('canvas');areaCan.width=w;areaCan.height=h}const t=areaCan.getContext('2d');t.setTransform(1,0,0,1,0,0);t.globalCompositeOperation='source-over';t.clearRect(0,0,w,h);t.drawImage(c,0,0);t.globalCompositeOperation='destination-in';t.drawImage(selMask,0,0,w,h);t.globalCompositeOperation='source-over';return areaCan}
-function rebuild(){const s=stroke,x=s.live.getContext('2d'),w=s.live.width,h=s.live.height;x.globalAlpha=1;x.globalCompositeOperation='source-over';x.clearRect(0,0,w,h);if(s.base)x.drawImage(s.base,0,0,w,h);x.globalAlpha=brush.op;x.globalCompositeOperation=s.erase?'destination-out':'source-over';x.drawImage(s.mask?s.sb:inArea(s.sb),0,0);x.globalAlpha=1;x.globalCompositeOperation='source-over';draw()}
-function keepPaint(L,live,mask){const id='a'+nid++;assets[id]=live.toDataURL('image/png');pcs[id]=live;pcLoad[id]=Promise.resolve(live);if(mask){L.mask=id;delete L._mlive}else{L.src=id;delete L._live}maskCache.clear();commit();draw()}
-function endStroke(){const s=stroke;if(!s)return;stroke=null;if(s.grad&&s.L._new)delete s.L._new;keepPaint(s.L,s.live,s.mask)}
+function inArea(c,R){if(!selMask)return c;const w=c.width,h=c.height;if(!areaCan||areaCan.width!==w||areaCan.height!==h){areaCan=document.createElement('canvas');areaCan.width=w;areaCan.height=h}const t=areaCan.getContext('2d');t.restore();t.save();t.setTransform(1,0,0,1,0,0);if(R){t.beginPath();t.rect(R[0],R[1],R[2]-R[0],R[3]-R[1]);t.clip()}t.globalCompositeOperation='source-over';t.clearRect(0,0,w,h);t.drawImage(c,0,0);t.globalCompositeOperation='destination-in';t.drawImage(selMask,0,0,w,h);t.globalCompositeOperation='source-over';return areaCan}
+function rebuild(){if(!stroke)return;stroke.dirty=true;draw()}
+function rebuildNow(){const s=stroke;if(!s||!s.dirty)return;s.dirty=false;const x=s.live.getContext('2d'),w=s.live.width,h=s.live.height,k=w/S,b=s.built&&!s.mask?s.box:null;s.box=null;
+ const R=b?[Math.max(0,Math.floor(b[0]*k)-2),Math.max(0,Math.floor(b[1]*k)-2),Math.min(w,Math.ceil(b[2]*k)+2),Math.min(h,Math.ceil(b[3]*k)+2)]:null;
+ if(s.built&&!s.mask&&!b)return;if(R&&(R[2]<=R[0]||R[3]<=R[1]))return;
+ x.save();if(R){x.beginPath();x.rect(R[0],R[1],R[2]-R[0],R[3]-R[1]);x.clip()}
+ x.globalAlpha=1;x.globalCompositeOperation='source-over';x.clearRect(0,0,w,h);if(s.base)x.drawImage(s.base,0,0,w,h);x.globalAlpha=brush.op;x.globalCompositeOperation=s.erase?'destination-out':'source-over';x.drawImage(s.mask?s.sb:inArea(s.sb,R),0,0);x.restore();s.built=true}
+function growBox(s,x,y,e){for(const k of['box','tbox']){const b=s[k];s[k]=b?[Math.min(b[0],x-e),Math.min(b[1],y-e),Math.max(b[2],x+e),Math.max(b[3],y+e)]:[x-e,y-e,x+e,y+e]}}
+function strokeBox(){const s=stroke;if(!s||s.mask||!s.tbox)return null;const b=s.tbox;s.tbox=null;return b}
+let paintAt=0;const painting=()=>!!stroke||performance.now()-paintAt<1200;
+const pendingPng=new Map();
+function pngLater(id,c){const done=v=>{assets[id]=v;pendingPng.delete(id)};pendingPng.set(id,new Promise(ok=>c.toBlob(b=>{if(!b){done(c.toDataURL('image/png'));ok();return}const rd=new FileReader();rd.onload=()=>{done(rd.result);ok()};rd.onerror=()=>{done(c.toDataURL('image/png'));ok()};rd.readAsDataURL(b)},'image/png')))}
+const assetsReady=()=>Promise.all([...pendingPng.values()]);
+function keepPaint(L,live,mask){const id='a'+nid++;pngLater(id,live);pcs[id]=live;pcLoad[id]=Promise.resolve(live);if(mask){L.mask=id;delete L._mlive}else{L.src=id;delete L._live}maskCache.clear();commit();draw()}
+function endStroke(){const s=stroke;if(!s)return;rebuildNow();paintAt=performance.now();stroke=null;if(s.grad&&s.L._new)delete s.L._new;keepPaint(s.L,s.live,s.mask)}
 function paintTarget(name){
  let L=sels.length===1?sel:null;
  if(L&&L.type==='paint'&&!L.specOnly){if(L.locked||L.hidden){toast('That brush layer is locked or hidden.');return null}bake(L);return L}
@@ -1853,7 +1931,7 @@ function panelFill(px,py){
   if(x>0&&!seen[i-1]&&same(i-1)){seen[i-1]=1;st[sp++]=i-1}if(x<S-1&&!seen[i+1]&&same(i+1)){seen[i+1]=1;st[sp++]=i+1}
   if(y>0&&!seen[i-S]&&same(i-S)){seen[i-S]=1;st[sp++]=i-S}if(y<S-1&&!seen[i+S]&&same(i+S)){seen[i+S]=1;st[sp++]=i+S}}
  if(cnt<30){toast(fromTpl?'That spot is on a template line. Click inside a panel.':'That spot is too small to fill.');return}
- if(cnt>n*.6){toast(fromTpl?'That area isn’t closed off by template lines, so it would fill most of the sheet. Click inside a smaller panel, or tick the wireframe layer in the Car tab.':'That color covers most of the sheet. Load the car’s template (Car tab) to fill its panels.');return}
+ if(cnt>n*.6){toast(fromTpl?'That area isn’t closed off by template lines, so it would fill most of the sheet. Click inside a smaller panel, or show the Wire layer in the Layers list.':'That color covers most of the sheet. Load the car’s template (Car tab) to fill its panels.');return}
  const g=3,bx=Math.max(0,x0-g),by=Math.max(0,y0-g),bw=Math.min(S,x1+g+1)-bx,bh=Math.min(S,y1+g+1)-by;
  const m=document.createElement('canvas');m.width=bw;m.height=bh;const mx=m.getContext('2d'),id=mx.createImageData(bw,bh);
  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++)if(seen[y*S+x]){const q=((y-by)*bw+(x-bx))*4;id.data[q]=id.data[q+1]=id.data[q+2]=id.data[q+3]=255}
@@ -2066,7 +2144,7 @@ addEventListener('keydown',e=>{
  if(e.key==='Enter'&&penPts){finishPen(tool!=='line');return}
  if(mod&&key==='a'){e.preventDefault();setSels(doc.layers.filter(l=>!l.hidden&&!l.locked));ui();draw();return}
  if(mod&&key==='e'){e.preventDefault();multiOp(e.shiftKey?'mergevis':'mergedown');return}
- if(mod&&key==='g'){e.preventDefault();if(e.shiftKey)multiOp('ungroup');else if(sels.length>1)multiOp('group');return}
+ if(mod&&key==='g'){e.preventDefault();if(e.shiftKey)multiOp('ungroup');else newGroup();return}
  if(mod&&key==='c'){if(sels.length)clipBoard=JSON.stringify(sels,(k,v)=>k[0]==='_'?undefined:v);return}
  if(mod&&key==='v')return;
  if(mod&&key==='d'){e.preventDefault();if(sels.length>1)multiOp('dup');else $('#props [data-op=dup]')?.click();return}
@@ -2091,8 +2169,8 @@ function paste(){if(!clipBoard)return;const gm={},out=JSON.parse(clipBoard).map(
 /* ---------- template ---------- */
 function toggleTpl(){tpl.show=!tpl.show;$('#tplB').setAttribute('aria-pressed',tpl.show);draw()}
 $('#tplB').addEventListener('click',toggleTpl);
-$('#tplOp').addEventListener('input',e=>{tpl.op=+e.target.value;draw()});
-function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Could not load the PSD reader. Try saving the template as PNG or TGA.'));document.head.appendChild(s)})}
+
+function loadScript(src,module){return new Promise((res,rej)=>{const s=document.createElement('script');if(module)s.type='module';s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Could not load the PSD reader. Try saving the template as PNG or TGA.'));document.head.appendChild(s)})}
 function readTGA(buf){
  const b=new Uint8Array(buf),idl=b[0],type=b[2],w=b[12]|b[13]<<8,h=b[14]|b[15]<<8,bpp=b[16],desc=b[17];
  if(b[1]||![2,3,10,11].includes(type)||![8,16,24,32].includes(bpp))throw new Error('This TGA type is not supported.');
@@ -2108,8 +2186,8 @@ function readTGA(buf){
 async function readPSD(buf){
  if(!window.agPsd)await loadScript('ag-psd.js');
  const psd=agPsd.readPsd(buf,{skipThumbnail:true}),out=[];
- const walk=(arr,path)=>{for(const l of arr||[]){const nm=(path?path+' / ':'')+(l.name||'Layer');if(l.children)walk(l.children,nm);else if(l.canvas&&l.canvas.width)out.push({name:nm,canvas:l.canvas,left:l.left||0,top:l.top||0,on:false})}};
- walk(psd.children,'');
+ const walk=(arr,path,gh,hid)=>{for(const l of arr||[]){const nm=(path?path+' / ':'')+(l.name||'Layer');if(l.children){if(path)walk(l.children,nm,gh,hid||!!l.hidden);else walk(l.children,nm,!!l.hidden,false)}else if(l.canvas&&l.canvas.width)out.push({name:nm,canvas:l.canvas,left:l.left||0,top:l.top||0,on:false,hid:hid||!!l.hidden,ghid:!!gh})}};
+ walk(psd.children,'',false,false);
  if(!out.length&&psd.canvas)out.push({name:'Flattened image',canvas:psd.canvas,left:0,top:0,on:true});
  const wire=out.filter(l=>/(^|\/ )wire ?(frame)?s?$/i.test(l.name)),pick=wire.length?wire:out.filter(l=>/wire|guide|line/i.test(l.name));(pick.length?pick:out.slice(-1)).forEach(l=>l.on=true);out.filter(l=>/(^|\/ )(number blocks?|sponsor blocks?|[^/]*mandatory[^/]*)$/i.test(l.name.replace(/_/g,' '))).forEach(l=>l.on=true);
  return{w:psd.width,h:psd.height,layers:out};
@@ -2120,7 +2198,7 @@ $('#tplFile').addEventListener('change',e=>{const f=e.target.files[0];if(f)useTe
 async function getTemplate(){
  toast('Downloading the template from iRacing…',true);
  const r=await hostCall({type:'template',car:$('#carDir').value},600000);
- if(r.error){toast(r.error);return}
+ if(r.error){toast(r.error);$('#tplAlt').classList.remove('hidden');$('#wzAlt').classList.remove('hidden');return}
  try{const res=await fetch(r.url);if(!res.ok)throw new Error('Could not read the downloaded template.');await useTemplate(new File([await res.blob()],r.name))}
  catch(err){toast(err.message||'Could not read the downloaded template.')}
 }
@@ -2131,31 +2209,101 @@ async function useTemplate(f){
   const ext=f.name.split('.').pop().toLowerCase();
   const t=ext==='psd'?await readPSD(await f.arrayBuffer()):ext==='tga'?readTGA(await f.arrayBuffer()):await readImage(f);
   if(ext!=='psd'&&t.layers.length===1)t.layers[0].name=f.name;
-  tpl.layers=t.layers;tpl.fileName=f.name;tpl.car=$('#carDir').value;$('#tplName').textContent='Loaded: '+f.name;tpl.show=true;tplOpen.clear();wzTplNote();$('#tplB').setAttribute('aria-pressed','true');
+  tpl.layers=t.layers;tpl.fileName=f.name;tpl.car=$('#carDir').value;$('#tplName').textContent='Loaded: '+f.name;tpl.show=true;wzTplNote();$('#tplB').setAttribute('aria-pressed','true');
   if(t.w&&t.w!==S){setSize(t.w);commit()}
-  fillSrc=null;tpl.spots=findSpots(t.layers);spotUI();toolNotes();
-  renderTplList();fit();toast(ext==='psd'?'Template loaded. Tick the layers you want to see (the wireframe is usually best).':'Template loaded.');
+  tplToLayers(t,f.name);commit();
+  fillSrc=null;tpl.spots=findSpots(t.layers);spotUI();
+  renderTplList();ui();fit();draw();toast('Template loaded into the Layers list.');
  }catch(err){toast(err.message||'Could not read that file.')}
 }
-const tplOpen=new Set();
-function tplGroups(){
- const g=new Map();
- tpl.layers.map((l,i)=>({l,i})).reverse().forEach(({l,i})=>{const parts=l.name.split(' / '),leaf=parts.pop().replace(/\.(tga|png|psd)$/i,'').replace(/_/g,' '),path=parts.join(' / ')||'Layers';if(!g.has(path))g.set(path,[]);g.get(path).push({l,i,leaf})});
- const rank=p=>/turn off/i.test(p)?0:/spec/i.test(p)?3:/pattern/i.test(p)?2:1;
- return[...g.entries()].sort((a,b)=>rank(a[0])-rank(b[0]));
+function tplToLayers(t,file){
+ const had=doc.layers.filter(l=>l.tpl);
+ if(had.length&&had.every(l=>l.tpl===file))return;
+ doc.layers=doc.layers.filter(l=>!l.tpl);
+ let left=t.layers.length;const loaded=()=>{if(--left===0){draw();ui()}};
+ const k=S/(t.w||S),groups={},over=[],under=[],single=t.layers.length===1&&!t.layers[0].name.includes(' / ');
+ for(const l of t.layers){
+  const parts=l.name.split(' / '),gname=single?'Template':parts.length>1?parts[0]:null,guide=single||(!!gname&&/turn off|spec/i.test(gname));
+  let g=null;
+  if(gname){g=groups[gname];if(!g){g='g'+nid++;groups[gname]=g;doc.groups[g]={name:gname,open:true,opacity:1,blend:'normal',hidden:!!l.ghid}}}
+  const c=l.canvas,id='a'+nid++;assets[id]=c.toDataURL('image/png');
+  const im=new Image();im.onload=im.onerror=loaded;im.src=assets[id];imgs[id]=im;
+  const name=(single?l.name:parts.slice(gname?1:0).join(' / ')).replace(/\.(tga|png|psd)$/i,'');
+  const L=base('image',{name,src:id,x:(l.left+c.width/2)*k,y:(l.top+c.height/2)*k,w:c.width*k,h:c.height*k,fill:'#888888',recolor:/car_pattern/i.test(l.name),locked:true,hidden:!!l.hid||(!guide&&/main car body/i.test(name)),tpl:file,tpath:l.name});
+  if(g)L.group=g;if(guide)L.guide=true;
+  (guide?over:under).push(L);
+ }
+ doc.layers=[...under,...doc.layers,...over];
 }
-function niceGroup(p){if(/turn off/i.test(p))return'Guides';const last=p.split(' / ').pop();if(/pattern/i.test(last))return'iRacing patterns';if(/spec/i.test(p)){const m=last.match(/metallic|roughness|clearcoat/i);return'Spec map: '+(m?m[0].toLowerCase():last)}return last.replace(/^Paintable Area$/i,'Paintable area')}
-const TPL_INFO=[[/^number blocks?$/,"iRacing draws your car number here. Keep logos and text out of it.",1],[/^sponsor blocks?$/,"iRacing draws series sponsor decals here when they're on. Keep logos and text out of it.",1],[/mandatory/,"iRacing always draws these decals on this car. Keep logos and text out of them.",1],[/^wire( ?frames?)?$/,'Panel lines, to line up your design.'],[/^mask$/,"Grey parts aren't on the car."],[/^imsa car decals?$/,'The same logos in IMSA style.'],[/^car decals?$/,"The car's own logos. Add it to keep them on your paint."],[/^pitbox colou?rs$/,'iRacing takes your pit box colours from these squares.'],[/^pit ?board$/,'Your pit board sign.']];
-function tplInfo(leaf){const n=leaf.trim().toLowerCase();const m=TPL_INFO.find(([r])=>r.test(n));return m?{note:m[1],clear:!!m[2]}:null}
-function renderTplList(){
- const ul=$('#tplList');ul.classList.toggle('hidden',!tpl.layers.length);
- $('#tplNote').textContent=tpl.layers.length?'Ticked layers are guides and are never exported.':$('#tplNote').textContent;
- if(!tplOpen.size)tplOpen.add('__init__'),tplGroups().forEach(([p])=>{if(/turn off/i.test(p)||tplGroups().length===1)tplOpen.add(p)});
- ul.innerHTML=tplGroups().map(([p,items])=>{const on=items.filter(x=>x.l.on).length;return`<li class="grp"><details data-g="${esc(p)}" ${tplOpen.has(p)?'open':''}><summary><span>${esc(niceGroup(p))}</span><span class="cnt">${on?`${on} of ${items.length} shown`:items.length}</span></summary>${/turn off/i.test(p)?'<p class="gnote">Shown only while you work. Never exported.</p>':''}<ul>${items.map(({l,i,leaf})=>{const inf=tplInfo(leaf);return`<li><label><input type="checkbox" data-i="${i}" ${l.on?'checked':''}><span class="nm"><span>${esc(leaf)}</span>${inf?`<small>${esc(inf.note)}${inf.clear?'<b class="tag">iRacing draws here</b>':''}</small>`:''}</span></label><button class="btn mini" data-use="${i}" title="Copy this layer into your paint so it gets exported">Add</button></li>`}).join('')}</ul></details></li>`}).join('');
+function syncTplOn(){if(!tpl.layers.length)return;const by=new Map(doc.layers.filter(l=>l.guide).map(l=>[l.tpath,l]));for(const t of tpl.layers){const L=by.get(t.name);t.on=!!L&&!L.hidden&&!groupHidden(L)}}
+function renderTplList(){if(tpl.layers.length)$('#tplNote').textContent='Template layers are in the Layers list. Layers in its guide groups are never exported.'}
+for(const id of['tplAlt','wzAlt'])$('#'+id).addEventListener('click',()=>$('#tplFile').click());
+
+/* ---------- load livery ---------- */
+const LIV_PAINT=/^car_(num_)?(team_)?\d{1,10}\.tga$/i,LIV_SPEC=/^car_spec_(team_)?\d{1,10}\.tga$/i;
+let livWizard=false;
+function hasOwnLayers(){return doc.layers.some(l=>!l.tpl)}
+async function openPaints(fromWizard){
+ livWizard=fromWizard;
+ if(!hostInfo){livAdding=false;$('#livFile').click();return}
+ const car=$('#carDir').value;
+ if(!car){toast('Pick the car in the Export tab first.');return}
+ $('#livKeepL').classList.toggle('hidden',fromWizard||!hasOwnLayers());$('#livAdd').classList.toggle('hidden',!!hostInfo.demo);$('#livKeep').checked=false;
+ $('#livWhere').innerHTML=`In <code>${pathHtml((hostInfo.paintFolder||'Documents\\iRacing\\paint')+'\\'+car)}</code>`;
+ const list=$('#livList');list.innerHTML='';openModal('livM');
+ const r=await hostCall({type:'paints',car,member:+($('#cust').value.trim())||0});
+ if(r.error){list.innerHTML=`<li class="empty">${esc(r.error)}</li>`;return}
+ if(!r.list.length){list.innerHTML='<li class="empty">No paints for this car yet. Paints from your sessions show up here after Trading Paints downloads them.</li>';return}
+ list.innerHTML=r.list.map((p,i)=>{
+  const who=p.mine?'Yours':p.name||(p.team?'Team ':'Customer ')+p.owner;
+  const bits=[p.name||p.mine?(p.team?'Team ':'Customer ')+p.owner:null,p.changed].filter(Boolean).join(' · ');
+  const tags=[p.spec?'With finish':null,p.num?'Custom numbers':null].filter(Boolean).join(' · ');
+  return`<li><button data-i="${i}" title="${esc(p.file)}"><img src="${esc(p.thumb)}" alt="" loading="lazy"><b>${esc(who)}</b><span>${esc(bits)}</span>${tags?`<span>${esc(tags)}</span>`:''}</button></li>`}).join('');
+ list.onclick=async e=>{const b=e.target.closest('[data-i]');if(!b)return;const p=r.list[+b.dataset.i];
+  toast('Reading the paint…',true);
+  try{
+   const get=async u=>{const res=await fetch(u);if(!res.ok)throw new Error('That paint file could not be read.');return res.arrayBuffer()};
+   const [paint,spec]=await Promise.all([get(p.url),p.specUrl?get(p.specUrl).catch(()=>null):null]);
+   await useLivery(paint,spec,p.mine?'Your paint':p.name||(p.team?'Team ':'Customer ')+p.owner,$('#livKeep').checked);
+   closeModal('livM');
+  }catch(err){toast(err.message||'That paint file could not be read.')}};
 }
-$('#tplList').addEventListener('toggle',e=>{const g=e.target.dataset&&e.target.dataset.g;if(g==null)return;e.target.open?tplOpen.add(g):tplOpen.delete(g)},true);
-$('#tplList').addEventListener('click',e=>{const i=e.target.dataset&&e.target.dataset.use;if(i==null)return;const t=tpl.layers[i],c=t.canvas,id='a'+nid++;assets[id]=c.toDataURL('image/png');const im=new Image();im.onload=()=>{imgs[id]=im;const L=base('image',{name:t.name.split(' / ').pop(),recolor:/car_pattern/i.test(t.name),src:id,x:t.left+c.width/2,y:t.top+c.height/2,w:c.width,h:c.height,fill:'#888888'});doc.layers.push(L);setSels([L]);setTool('select');commit();draw();toast(`"${L.name}" added as a layer. It will be exported with your paint.`)};im.src=assets[id]});
-$('#tplList').addEventListener('change',e=>{const i=e.target.dataset.i;if(i==null)return;tpl.layers[i].on=e.target.checked;draw();renderTplList();toolNotes()});
+async function useLivery(paint,spec,label,keep){
+ const t=readTGA(paint).layers[0].canvas;
+ if(t.width!==t.height)throw new Error('That isn’t a car paint file: it isn’t square.');
+ if(livWizard){const c=$('#cust');c.value=$('#wzId').value.trim();c.dispatchEvent(new Event('input'));closeModal('wizard');setupDone();livWizard=false}
+ if(!keep&&hasOwnLayers()){await saveVersion('Before loading a livery');doc.layers=doc.layers.filter(l=>l.tpl);setSels([])}
+ if(!tpl.layers.length&&t.width!==S&&t.width>=256&&t.width<=8192)setSize(t.width);
+ const add=(c,extra)=>{const id='a'+nid++;assets[id]=c.toDataURL('image/png');pcs[id]=c;return base('paint',{x:S/2,y:S/2,w:S,h:S,src:id,...extra})};
+ const made=[add(t,{name:'Livery: '+label})];
+ if(spec){const sc=readTGA(spec).layers[0].canvas,x=sc.getContext('2d'),d=x.getImageData(0,0,sc.width,sc.height);for(let q=3;q<d.data.length;q+=4)d.data[q]=255;x.putImageData(d,0,0);made.push(add(sc,{name:'Finish: '+label,specOnly:true}))}
+ let at=0;while(at<doc.layers.length&&doc.layers[at].tpl&&!doc.layers[at].guide)at++;
+ doc.layers.splice(at,0,...made);
+ setSels([made[0]]);setTool('select');commit();fit();draw();
+ toast(spec?'Livery and its finish loaded. Ctrl+Z takes them out.':'Livery loaded. Ctrl+Z takes it out.');
+}
+async function useLiveryFiles(files,keep){
+ const paint=files.find(f=>LIV_PAINT.test(f.name)),spec=files.find(f=>LIV_SPEC.test(f.name));
+ if(!paint){toast('Pick the car_ID.tga paint file too, not only its finish.');return false}
+ try{await useLivery(await paint.arrayBuffer(),spec?await spec.arrayBuffer():null,paint.name.replace(/\.tga$/i,''),keep);return true}
+ catch(err){toast(err.message||`“${paint.name}” could not be read.`);return false}
+}
+async function addLiveryFiles(files,keep){
+ if(!await useLiveryFiles(files,keep))return;
+ const team=$('#owner').value==='team',id=$('#cust').value.trim();
+ if(!/^\d+$/.test(id)){toast(`Enter your iRacing ${team?'team':'customer'} ID in the Export tab to add liveries.`);return}
+ const paint=files.find(f=>LIV_PAINT.test(f.name)),spec=files.find(f=>LIV_SPEC.test(f.name)),t=team?'team_':'',n=/^car_num_/i.test(paint.name)?'num_':'';
+ const out=[{name:`car_${n}${t}${id}.tga`,data:await b64(await paint.arrayBuffer())}];
+ if(spec)out.push({name:`car_spec_${t}${id}.tga`,data:await b64(await spec.arrayBuffer())});
+ const r=await hostCall({type:'save',car:$('#carDir').value,files:out});
+ toast(r.error?'Couldn’t add the livery: '+r.error:r.reloaded?'Livery added and reloaded in the sim.':'Livery added to iRacing.');
+}
+$('#livB').addEventListener('click',()=>openPaints(false));
+$('#wzLiv').addEventListener('click',()=>openPaints(true));
+let livAdding=false;
+$('#livPick').addEventListener('click',()=>{livAdding=false;$('#livFile').click()});
+$('#livAdd').addEventListener('click',()=>{livAdding=true;$('#livFile').click()});
+$('#livFile').addEventListener('change',async e=>{const fs=[...e.target.files],add=livAdding;e.target.value='';livAdding=false;if(!fs.length)return;const keep=!$('#livM').classList.contains('hidden')&&$('#livKeep').checked;if(add)await addLiveryFiles(fs,keep);else await useLiveryFiles(fs,keep);closeModal('livM')});
 
 /* ---------- car settings ---------- */
 $('#baseC').addEventListener('input',e=>{doc.base=e.target.value;draw();colourChips()});
@@ -2190,6 +2338,7 @@ function exportUI(){
 /* ---------- files out ---------- */
 let dl=null;
 async function saveFile(name,data){
+ if(hostInfo&&hostInfo.demo)return'demo';
  if(dl){try{await dl.save({filename:name,data});return'saved'}catch(e){if(e&&e.code==='declined')return'declined';if(e&&e.code==='rate_limited')return'busy'}}
  if(/\.zip$/.test(name)&&!dl)return'nodl';
  const blob=data instanceof Blob?data:new Blob([data]),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);return'saved';
@@ -2233,7 +2382,7 @@ $('#exportB').addEventListener('click',async()=>{
  else for(const x of files)r=await saveFile(x.name,x.bytes);
  toast(r==='saved'?(dl?`Saved. Unzip into ${f.folder.replace('Documents\\','')}`:`Saved ${files.map(x=>x.name).join(' and ')}.`):r==='declined'?'Export canceled.':r==='busy'?'A save is already waiting for you.':'Downloads are not available in this view.');
 });
-$('#saveP').addEventListener('click',async()=>{const r=await saveFile('livery-project.json',JSON.stringify({app:'liveryshop',v:2,...docData(),assets:usedAssets()}));toast(r==='saved'?'Project saved.':r==='declined'?'Save canceled.':'Could not save here.')});
+$('#saveP').addEventListener('click',async()=>{await assetsReady();const r=await saveFile('livery-project.json',JSON.stringify({app:'liveryshop',v:2,...docData(),assets:usedAssets()}));toast(r==='saved'?'Project saved.':r==='declined'?'Save canceled.':'Could not save here.')});
 $('#openP').addEventListener('click',()=>$('#projFile').click());
 $('#projFile').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{loadProject(JSON.parse(await f.text()));toast('Project opened.')}catch(err){toast(err.message||'Could not open that file.')}});
 
@@ -2250,8 +2399,8 @@ function applyHost(m){
  $('#syncB').textContent='Save to iRacing';
  $('#syncNote').textContent=m.paintFolder?'Your paint is saved into iRacing as you work. In a session it reloads on your car straight away.':'iRacing\'s Documents folder wasn\'t found. Is iRacing installed?';
  $('#exportB').title='Save the paint files into iRacing';
- if(!tpl.layers.length)$('#tplNote').textContent='No template yet, so a grid is shown. Get template downloads it from iRacing.';
- exportUI();syncUI();sampleDesign();
+ if(!tpl.layers.length)$('#tplNote').textContent='No template yet, so a grid is shown. Get iRacing template downloads it.';
+ exportUI();syncUI();sampleDesign();if(startOpen)renderStart();
 }
 if(HOST){HOST.addEventListener('message',e=>{const m=e.data||{};if(m.type==='host')applyHost(m);else if(m.type==='replaced')$('#repN').classList.remove('hidden');else if(m.type==='tp'){tpOn=!!m.running;tpUI()}else if(m.type==='model-progress'){if(v3&&v3.progress)v3.progress(m)}else if(m.type==='blender-progress'){if(v3&&v3.blenderProgress)v3.blenderProgress(m)}else if(m.id&&hostWait.has(m.id)){const f=hostWait.get(m.id);hostWait.delete(m.id);f(m)}});HOST.postMessage({type:'hello'})}
 let hostBusy=false,hostAgain=false,tpOn=false,tpHidden=false;
@@ -2301,7 +2450,7 @@ $('#connB').addEventListener('click',async()=>{
  connect();
 });
 $('#syncB').addEventListener('click',()=>syncNow(true));
-function scheduleSync(){if(!(dir||hostInfo)||!$('#autoSync').checked)return;clearTimeout(syncT);syncT=setTimeout(syncNow,600)}
+function scheduleSync(){if(!(dir||hostInfo)||!$('#autoSync').checked)return;clearTimeout(syncT);syncT=setTimeout(()=>{if(painting())scheduleSync();else syncNow()},600)}
 async function writeFile(name,bytes){const fh=await dir.getFileHandle(name,{create:true}),w=await fh.createWritable();await w.write(bytes);await w.close()}
 async function syncNow(manual){
  if(hostInfo)return hostSave(manual);
@@ -2329,17 +2478,17 @@ $('#fontFile').addEventListener('change',e=>{
 async function pickColour(key){try{const r=await new EyeDropper().open();if(key==='swap'){swapSel=r.sRGBHex;colourChips()}else if(key==='brush'){brush.color=r.sRGBHex;$('#bColor').value=r.sRGBHex}else if(sel){sel[key||'fill']=r.sRGBHex;commit();draw()}}catch(e){if(e&&e.name!=='AbortError')toast('Picking colors is not allowed here.')}}
 async function need3d(){
  if(v3)return v3;
- try{if(!window.THREE)await loadScript('three.min.js');if(!THREE.GLTFLoader)await loadScript('GLTFLoader.js');if(!window.LiveryPaint3D)await loadScript('paint3d.js')}catch(e){toast('The 3D view could not start.');return null}
+ try{if(!window.THREE)await loadScript('three-boot.js',true);if(!window.LiveryPaint3D)await loadScript('paint3d.js')}catch(e){toast('The 3D view could not start.');return null}
  const opt=k=>[...$('#carDir').options].find(o=>o.value===k);
  v3=LiveryPaint3D({stage,S:()=>S,PR,paintHi:(c,mode)=>{RS=PR;try{c.setTransform(PR,0,0,PR,0,0);paint(c,mode)}finally{RS=1}},doc,tpl,paint,drawTpl,corners,hit,brush,BRUSH_TOOLS,SCALED,kv,toast,
   sels:()=>sels,setSels,selectLayer,toggle,ui,draw,sync,commit,tool:()=>tool,space:()=>space,finView:()=>finView,finish:()=>finVals(doc.fin),
-  startStroke,strokeTo,strokeJump,endStroke,panelFill,bucketFill,areaWand,pressOf,down3d,move3d,up3d,dbl3d:dblAt,overlay3d,saveFile,pickAt,fixed,combineArea,seenCanvas,areaOp,areaShape:()=>areaOpt.shape,cloneAt:(x,y)=>{cloneSrc=[x,y];cloneOff=null;toolNotes();draw();toast('Copy-from spot set. Now paint where the copy goes.')},set3d:on=>setView(on?'3d':'2d'),paintCan,link:showLink,
+  startStroke,strokeTo,strokeJump,endStroke,strokeBox,panelFill,bucketFill,areaWand,pressOf,down3d,move3d,up3d,dbl3d:dblAt,overlay3d,saveFile,showRender,pickAt,fixed,combineArea,seenCanvas,areaOp,areaShape:()=>areaOpt.shape,cloneAt:(x,y)=>{cloneSrc=[x,y];cloneOff=null;toolNotes();draw();toast('Copy-from spot set. Now paint where the copy goes.')},set3d:on=>setView(on?'3d':'2d'),paintCan,link:showLink,
   asset:id=>assets[id],addAsset:url=>{const id='a'+nid++;assets[id]=url;return id},
   setLive:(L,c)=>{L._live=c;maskCache.clear();draw()},
   keepLive:L=>{const c=L._live;if(!c)return;const id='a'+nid++;assets[id]=c.toDataURL('image/png');pcs[id]=c;pcLoad[id]=Promise.resolve(c);L.src=id;delete L._live;draw()},
   newPaintLayer:(name,decal)=>{const L=base('paint',{name,x:S/2,y:S/2,w:S,h:S,src:null,decal});doc.layers.push(L);return L},
   carKey:()=>$('#carDir').value||'car',carName:k=>{k=k||$('#carDir').value;const o=opt(k);return o?o.textContent:'Car'},
-  modelState:k=>HOST?hostCall({type:'model',car:k},60000):Promise.resolve({state:'off'}),modelGet:k=>hostCall({type:'model-get',car:k},6*3600000),blender:()=>HOST?hostCall({type:'blender'},180000):Promise.resolve({found:false,host:false}),blenderRender:m=>hostCall({type:'blender-render',...m},45*60000),carPic:k=>HOST?'https://cars.livrea/'+encodeURIComponent(k)+'.png':'',models:()=>HOST?hostCall({type:'models'},60000):Promise.resolve({list:[]}),setCar,versions:getVersions,openVersion,newDesign:openWizard,
+  modelState:k=>HOST?hostCall({type:'model',car:k},60000):Promise.resolve({state:'off'}),modelGet:k=>hostCall({type:'model-get',car:k},6*3600000),blender:()=>HOST?hostCall({type:'blender'},180000):Promise.resolve({found:false,host:false}),blenderRender:m=>hostCall({type:'blender-render',...m},45*60000),models:()=>HOST?hostCall({type:'models'},60000):Promise.resolve({list:[]}),setCar,versions:getVersions,openVersion,newDesign:openWizard,
   templates:()=>!!hostInfo,loadTemplate:()=>{const key=$('#carDir').value;if(!hostInfo||!key||tpl.car===key||tpl.loading===key)return;tpl.loading=key;return Promise.resolve(getTemplate()).finally(()=>{if(tpl.loading===key)tpl.loading=null})}});
  return v3;
 }
@@ -2424,9 +2573,14 @@ function openModal(id){$('#'+id).classList.remove('hidden')}
  $('#helpB').addEventListener('click',()=>{txt.scrollTop=0;requestAnimationFrame(spy)})}
 function closeModal(id){$('#'+id).classList.add('hidden')}
 document.querySelectorAll('.modal [data-close]').forEach(b=>b.addEventListener('click',()=>closeModal(b.closest('.modal').id)));
-document.querySelectorAll('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target===m&&m.id!=='wizard')closeModal(m.id)}));
-addEventListener('keydown',e=>{if(e.key==='Escape')for(const id of['verM','helpM'])closeModal(id)},true);
+document.querySelectorAll('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target===m&&m.id!=='wizard'&&m.id!=='startM')closeModal(m.id)}));
+addEventListener('keydown',e=>{if(e.key==='Escape')for(const id of['verM','helpM','renderM'])closeModal(id)},true);
 $('#helpB').addEventListener('click',()=>openModal('helpM'));
+let renderShown=null;
+function showRender(name,blob){const img=$('#renderImg');if(renderShown)URL.revokeObjectURL(renderShown.url);renderShown={name,blob,url:URL.createObjectURL(blob)};img.src=renderShown.url;openModal('renderM')}
+$('#renderSave').addEventListener('click',async()=>{if(!renderShown)return;
+ if(HOST){const data=await new Promise(ok=>{const rd=new FileReader();rd.onload=()=>ok(String(rd.result).split(',')[1]);rd.readAsDataURL(renderShown.blob)});const r=await hostCall({type:'save-picture',name:renderShown.name,data});if(r.error)toast(r.error);else if(r.file){toast(`Saved “${r.file}”.`);closeModal('renderM')}return}
+ const r=await saveFile(renderShown.name,renderShown.blob);toast(r==='saved'?'Picture saved to your Downloads folder.':r==='declined'?'Save canceled.':r==='demo'?'Saving is off in demo mode.':'Could not save the picture here.');if(r==='saved')closeModal('renderM')});
 $('#tplPick').addEventListener('click',()=>$('#tplFile').click());
 $('#exportB2').addEventListener('click',()=>$('#exportB').click());
 
@@ -2443,7 +2597,7 @@ function openWizard(){
  $('#wzId').value=$('#cust').value;teamUI();
  wzTplNote();wzShow();openModal('wizard');
 }
-function wzTplNote(){if(tpl.layers.length){$('#wzTplNote').innerHTML=`<b>Template loaded${tpl.fileName?': '+esc(tpl.fileName):''}.</b>`;$('#wzTpl').textContent='Load a different template';return}$('#wzTplNote').textContent=hostInfo?'Get template downloads it from iRacing.':`In iRacing: My Content → Car Manager → pick the car → Download Template. It's a .psd file.`}
+function wzTplNote(){if(tpl.layers.length){$('#wzTplNote').innerHTML=`<b>Template loaded${tpl.fileName?': '+esc(tpl.fileName):''}.</b>`;$('#wzTpl').textContent='Load a different template';return}$('#wzTplNote').textContent=hostInfo?'Get iRacing template downloads it.':`In iRacing: My Content → Car Manager → pick the car → Download Template. It's a .psd file.`}
 function wzShow(){
  document.querySelectorAll('#wizard [data-step]').forEach(d=>d.classList.toggle('hidden',+d.dataset.step!==wz.step));
  $('#wzSkip').textContent=tpl.layers.length?'Skip setup':'Skip for now';
@@ -2505,6 +2659,7 @@ async function putVersions(v){
 function smallThumb(){const c=document.createElement('canvas');c.width=c.height=128;const x=c.getContext('2d');x.scale(128/S,128/S);paint(x,'color');return c.toDataURL('image/jpeg',.8)}
 const curCar=()=>$('#carDir').value||'car';
 async function saveVersion(name){
+ await assetsReady();
  const v=await getVersions();const letter=String.fromCharCode(65+v.length%26);
  v.unshift({id:Date.now(),car:curCar(),name:name||('Version '+letter),date:new Date().toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),thumb:smallThumb(),data:{...JSON.parse(snap()),assets:usedAssets()}});
  try{await putVersions(v)}catch(e){toast('Could not save the version in this browser.');return false}return true;
@@ -2563,14 +2718,56 @@ function sampleDesign(){
  ];
  setSels([]);$('#baseC').value=C(doc.base);closeModal('wizard');commit();fit();
 }
+let startOpen=false;
+function openStart(){startOpen=true;$('#stFind').value='';openModal('startM');if(hostInfo)renderStart()}
+function closeStart(){startOpen=false;closeModal('startM')}
+function startCars(){
+ const q=$('#stFind').value.trim().toLowerCase(),cars=[...$('#carDir').options].map(o=>({dir:o.value,name:o.textContent})).filter(c=>!q||c.name.toLowerCase().includes(q)||c.dir.toLowerCase().includes(q));
+ $('#stCars').innerHTML=cars.length?cars.map(c=>`<li><button data-car="${esc(c.dir)}" title="${esc(c.name)}">${esc(c.name)}</button></li>`).join(''):`<li class="empty">${q?'No car matches.':'No cars found.'}</li>`;
+}
+let startList=[];
+async function renderStart(){
+ startCars();
+ const carName=k=>[...$('#carDir').options].find(o=>o.value===k)?.textContent||'';
+ const items=[];
+ if(doc.layers.length){await document.fonts.ready;await ensurePaint();items.push({id:'cur',thumb:smallThumb(),name:carName(curCar())||'Last design',sub:'Where you left off'})}
+ const vers=(await getVersions()).slice(0,items.length?5:6);
+ for(const x of vers)items.push({id:String(x.id),thumb:x.thumb,name:x.name,sub:[carName(x.car),x.date].filter(Boolean).join(' · '),v:x});
+ if(!startOpen)return;startList=items;
+ $('#stResW').classList.toggle('hidden',!items.length);
+ $('#stRes').innerHTML=items.map(x=>`<li><button data-res="${esc(x.id)}" title="${esc(x.name)}">${x.thumb?`<img src="${esc(x.thumb)}" alt="">`:'<img alt="">'}<b>${esc(x.name)}</b><span>${esc(x.sub)}</span></button></li>`).join('');
+}
+$('#stFind').addEventListener('input',startCars);
+$('#stFind').addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'){const b=$('#stCars [data-car]');if(b)b.click()}});
+$('#stRes').addEventListener('click',async e=>{
+ const b=e.target.closest('[data-res]');if(!b)return;const x=startList.find(y=>y.id===b.dataset.res);if(!x)return;closeStart();
+ if(!x.v)return;await openVersion(x.v);
+ if(x.v.car&&[...$('#carDir').options].some(o=>o.value===x.v.car)&&x.v.car!==curCar())setCar(x.v.car);
+});
+async function clearForNew(k){
+ closeStart();
+ const kept=doc.layers.length>0;if(kept)await saveVersion('Before new design');
+ doc.base='#f2f2f2';doc.fin={fin:'gloss',fm:0,fr:40,fc:0};doc.clearBase=false;doc.layers=[];doc.groups={};
+ if(tpl.car!==k){tpl.layers=[];tpl.fileName='';tpl.car=null;tpl.spots=[];$('#tplName').textContent='';spotUI()}
+ hist=[];hi=-1;setSels([]);$('#baseC').value=C(doc.base);carUI();commit(false);fit();
+ if(kept)toast('Your previous design is saved under Versions.');
+}
+$('#stCars').addEventListener('click',async e=>{
+ const b=e.target.closest('[data-car]');if(!b)return;const k=b.dataset.car;
+ await clearForNew(k);
+ if(k!==curCar()){setCar(k);clearTimeout(syncT)}
+ openWizard();
+});
+$('#stBlank').addEventListener('click',()=>clearForNew(curCar()));
 carUI();teamUI();setTool('select');showTab('layer');ui();
 (async()=>{
  let saved=null;try{saved=await kv('project')}catch(e){}
  if(!saved){try{saved=JSON.parse(localStorage.getItem('liveryshop')||'null')}catch(e){}}
- started=true;
- if(saved&&saved.layers&&saved.layers.length){try{loadProject(saved,false);return}catch(e){}}
- commit(false);draw();
- if(hostInfo?.sample){sampleDesign();return}
+ started=true;let loaded=false;
+ if(saved&&saved.layers&&saved.layers.length){try{loadProject(saved,false);loaded=true}catch(e){}}
+ if(!loaded){commit(false);draw();if(hostInfo?.sample)sampleDesign()}
+ if(HOST){openStart();return}
+ if(loaded||hostInfo?.sample)return;
  let done=false;try{done=localStorage.getItem('liveryshop-setup')==='1'}catch(e){}
  if(!done)openWizard();
 })();
