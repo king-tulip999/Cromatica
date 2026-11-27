@@ -69,6 +69,33 @@ window.LiverySets = function (T, renderer, changed) {
     return [...out.values()].map(p => ({ c: p.box.getCenter(new T.Vector3()), size: p.box.getSize(new T.Vector3()), area: p.area }));
   }
 
+  function lightPatches(root, cell) {
+    root.updateMatrixWorld(true);
+    const bins = new Map(), v = [new T.Vector3(), new T.Vector3(), new T.Vector3()], e1 = new T.Vector3(), e2 = new T.Vector3();
+    root.traverse(o => {
+      if (!o.isMesh || !o.material || !(o.material.name || '').startsWith('showroom-light')) return;
+      const p = o.geometry.attributes.position, idx = o.geometry.index, n = idx ? idx.count : p.count;
+      for (let i = 0; i < n; i += 3) {
+        for (let j = 0; j < 3; j++) v[j].fromBufferAttribute(p, idx ? idx.getX(i + j) : i + j).applyMatrix4(o.matrixWorld);
+        const f = e1.subVectors(v[1], v[0]).cross(e2.subVectors(v[2], v[0])), area = f.length() / 2;
+        if (area <= 0) continue;
+        const cx = (v[0].x + v[1].x + v[2].x) / 3, cy = (v[0].y + v[1].y + v[2].y) / 3, cz = (v[0].z + v[1].z + v[2].z) / 3;
+        const key = Math.floor(cx / cell) + ',' + Math.floor(cz / cell);
+        const b = bins.get(key) || { a: 0, down: 0, x: 0, y: 0, z: 0 };
+        b.a += area;
+        b.down += Math.max(0, -f.y / 2);
+        b.x += cx * area; b.y += cy * area; b.z += cz * area;
+        bins.set(key, b);
+      }
+    });
+    const out = [];
+    for (const b of bins.values()) {
+      const c = new T.Vector3(b.x / b.a, b.y / b.a, b.z / b.a);
+      if (b.down > 0) out.push({ c, area: b.a, dir: new T.Vector3(0, -1, 0) });
+    }
+    return out;
+  }
+
   async function showroom(buf) {
     if (!buf) return null;
     if (T.RectAreaLightUniformsLib) T.RectAreaLightUniformsLib.init();
@@ -77,7 +104,7 @@ window.LiverySets = function (T, renderer, changed) {
     const meta = JSON.parse(gltf.scene.userData.livrea || '{}');
     if (!meta.version) return null;
     const g = new T.Group(), carLights = new T.Group(), spot = new T.Vector3().fromArray(meta.spot);
-    const panels = lightPanels(gltf.scene);
+    const panels = lightPanels(gltf.scene), PATCH = 0.9, patches = lightPatches(gltf.scene, PATCH);
     const sideMirror = (meta.mirrors || []).filter(m => m.normal[0] > 0.9)[0];
     const near = sideMirror ? new T.Vector3().fromArray(sideMirror.o).addScaledVector(new T.Vector3().fromArray(sideMirror.u), 0.5) : spot;
     const main = panels.slice().sort((a, b) => Math.hypot(a.c.x - near.x, a.c.z - near.z) - Math.hypot(b.c.x - near.x, b.c.z - near.z))[0];
@@ -223,6 +250,16 @@ window.LiverySets = function (T, renderer, changed) {
         carLights.add(sp, sp.target);
       }
     }
+    const pathRects = patches.map(q => {
+      const c = q.c.clone().sub(spot).applyAxisAngle(up, turnBy), d = q.dir.clone().applyAxisAngle(up, turnBy);
+      const r = new T.RectAreaLight(0xffffff, 1, PATCH, PATCH);
+      r.position.copy(c).addScaledVector(d, 0.01);
+      r.lookAt(c.clone().add(d));
+      r.userData.share = q.area / (PATCH * PATCH);
+      r.visible = false;
+      g.add(r);
+      return r;
+    });
     const lo = local(meta.room.lo), hi = local(meta.room.hi);
     const bloom = [0.8, 0.6], exposure = [1];
     function setLights({ color, level }) {
@@ -232,6 +269,7 @@ window.LiverySets = function (T, renderer, changed) {
       cellMat.color.copy(c).multiplyScalar(meta.glow * level);
       rects.forEach((r, i) => { r.color.copy(c); r.intensity = meta.glow * level * shares[i]; });
       for (const r of roomRects) { r.color.copy(c); r.intensity = meta.glow * level * r.userData.share; }
+      for (const r of pathRects) { r.color.copy(c); r.intensity = meta.glow * level * r.userData.share; }
       ptCell.emissive.copy(c);
       ptCell.emissiveIntensity = meta.glow * level;
     }
@@ -240,7 +278,7 @@ window.LiverySets = function (T, renderer, changed) {
       setLights, occluders: [], carLights, beams: false, fog: null, floor: null,
       mirrors, floorVis: floorMat, reflectors: [floorMat, ...mirrorMats, ...live], panels: panelRects, filmic: true, emitters, blender: { spot: spot.toArray(), turn: turnBy },
       room: { x0: Math.min(lo.x, hi.x) + 0.5, x1: Math.max(lo.x, hi.x) - 0.5, z0: Math.min(lo.z, hi.z) + 0.5, z1: Math.max(lo.z, hi.z) - 0.5, y1: Math.max(lo.y, hi.y) - 0.3, yaw: turnBy },
-      exposure, pathLights: roomRects.length && floorAlbedo ? roomRects : null, pathCells: ptCell
+      exposure, pathLights: live.length && floorAlbedo && pathRects.length ? pathRects : null, pathCells: ptCell
     };
   }
 

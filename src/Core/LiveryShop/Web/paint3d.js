@@ -36,6 +36,7 @@ window.LiveryPaint3D = function (A) {
     + '<label class="w">Field of view<input type="range" data-l="fov" min="15" max="90" step="1"></label>'
     + '<label class="w">Focus blur<input type="range" data-l="blur" min="0" max="1" step="0.01"></label>'
     + '<div class="w"><label class="chk"><input type="checkbox" class="v3fast">Faster 3D</label><p class="note">Lower resolution, no glow or depth blur. Saved pictures stay full quality.</p></div>'
+    + '<div class="w v3pathw hidden"><label class="chk"><input type="checkbox" class="v3path">Ray-traced lighting</label><p class="note">When the camera stops, the view turns into real light, shadows and reflections. Uses a lot of graphics power.</p></div>'
     + '<div class="w v3blend" style="grid-column:1/-1"><button class="btn hidden" data-v3="blender2">Render in Blender</button><p class="note v3blendnote hidden"></p></div>'
     + '</div></div>'
     + '<div class="v3empty hidden"><p class="v3none">No 3D model yet.</p><button class="btn primary hidden" data-v3="dl"></button><p class="note v3dlnote hidden">Downloads once, then stays on this PC. Manage downloads in Settings.</p><button class="btn primary" data-v3="load">Load 3D model</button></div>'
@@ -1363,6 +1364,7 @@ window.LiveryPaint3D = function (A) {
     roomSel.parentElement.classList.toggle('hidden', !garageSet.finishes);
     ceilSel.innerHTML = Object.entries(garageSet.ceilings || {}).map(([k, n]) => '<option value="' + k + '">' + n + '</option>').join('');
     ceilSel.parentElement.classList.toggle('hidden', !garageSet.ceilings);
+    pathBox.closest('.v3pathw').classList.toggle('hidden', !garageSet.pathLights);
   }
   stripSel.addEventListener('change', () => setStageLights({ strips: stripSel.value }));
   roomSel.addEventListener('change', () => setStageLights({ finish: roomSel.value }));
@@ -1631,12 +1633,12 @@ window.LiveryPaint3D = function (A) {
     }
     return [Math.max(lo, camera.near), Math.max(hi, camera.near)];
   }
-  function dofPass() {
-    if (glow > 0.01) bloomPass();
+  function dofPass(frozen) {
+    if (glow > 0.01 && !frozen) bloomPass();
     dofUni.glow.value = glow > 0.01 ? glow : 0;
     if (garageSet.group && garageSet.bloom) dofUni.bloomK.value.fromArray(garageSet.bloom); else dofUni.bloomK.value.set(1, 1);
     dofUni.film.value = garageSet.group ? film : 0;
-    dofUni.seed.value = (performance.now() % 1000) / 7;
+    if (!frozen) dofUni.seed.value = (performance.now() % 1000) / 7;
     if (dof <= 0.01) {
       dofUni.maxBlur.value = 0;
       dofUni.res.value.set(gl.width, gl.height);
@@ -1644,6 +1646,13 @@ window.LiveryPaint3D = function (A) {
       renderer.render(dofScene, quadCam);
       return;
     }
+    if (!frozen) dofDepth();
+    dofUni.maxBlur.value = dof > 0.01 ? dof * 24 * dpr : 0;
+    dofUni.res.value.set(gl.width, gl.height);
+    renderer.setRenderTarget(null);
+    renderer.render(dofScene, quadCam);
+  }
+  function dofDepth() {
     const bg = setScene.background;
     renderer.setRenderTarget(dofDepthRT);
     renderer.setClearColor(0xffffff, 1);
@@ -1672,10 +1681,6 @@ window.LiveryPaint3D = function (A) {
     dofUni.range.value = Math.max((farZ - nearZ) / 2, radius * 0.05);
     dofUni.near.value = camera.near;
     dofUni.far.value = camera.far;
-    dofUni.maxBlur.value = dof > 0.01 ? dof * 24 * dpr : 0;
-    dofUni.res.value.set(gl.width, gl.height);
-    renderer.setRenderTarget(null);
-    renderer.render(dofScene, quadCam);
   }
 
   function render() { shadowsDirty = true; camRender(); }
@@ -1693,7 +1698,14 @@ window.LiveryPaint3D = function (A) {
     });
   }
   let pathTrace = null, pathLoading = false;
-  const pathOn = (() => { try { return localStorage.getItem('livrea-pathtrace') === '1'; } catch (e) { return false; } })();
+  let pathOn = (() => { try { return localStorage.getItem('livrea-pathtrace') === '1'; } catch (e) { return false; } })();
+  const pathBox = wrap.querySelector('.v3path');
+  pathBox.checked = pathOn;
+  pathBox.addEventListener('change', () => {
+    pathOn = pathBox.checked;
+    try { localStorage.setItem('livrea-pathtrace', pathOn ? '1' : '0'); } catch (e) { }
+    render();
+  });
   function pathReady() {
     if (!pathOn || fast3d || shooting || !model || !garageSet.group || !garageSet.filmic || !garageSet.pathLights) return false;
     if (!pathTrace) {
@@ -1717,18 +1729,20 @@ window.LiveryPaint3D = function (A) {
       const blur = (dof > 0.01 || glow > 0.01 || !!garageSet.group) && !!model && !(fast3d && !shooting);
       const keepShadows = renderer.shadowMap.autoUpdate;
       const shadowsWere = shadowsDirty;
-      if (model && planeMirrors.length) drawMirrors();
+      const pathOnly = !!(hdrRT && blur && garageSet.group && garageSet.filmic) && pathReady() && pathTrace.covered();
+      if (model && planeMirrors.length && !pathOnly) drawMirrors();
       renderer.toneMappingExposure = lookExposure * (garageSet.group && garageSet.exposure ? garageSet.exposure[0] : 1);
       if (garageSet.group) renderer.shadowMap.autoUpdate = shadowsDirty;
       shadowsDirty = false;
-      if (model && floorUni.amount.value > 0) drawMirror();
+      if (model && floorUni.amount.value > 0 && !pathOnly) drawMirror();
       floorUni.blurStep.value = (garageSet.floorBlur || 0) * gl.height / 1080 / 1.5;
       const linear = !!(hdrRT && blur && garageSet.group && garageSet.filmic), keepTone = renderer.toneMapping;
       if (linear) renderer.toneMapping = T.NoToneMapping;
       renderer.setRenderTarget(linear ? hdrRT : blur ? dofRT : null);
       renderer.autoClear = false;
       renderer.clear();
-      if (model && garageSet.group) {
+      if (pathOnly) {
+      } else if (model && garageSet.group) {
         floorUni.res.value.set(gl.width, gl.height);
         renderer.render(setScene, camera);
         renderer.render(floorScene, camera);
@@ -1742,9 +1756,9 @@ window.LiveryPaint3D = function (A) {
       renderer.autoClear = true;
       renderer.toneMapping = keepTone;
       renderer.shadowMap.autoUpdate = false;
-      if (linear && pathReady()) { pathTrace.step(camera, tex.version); pathTrace.blendInto(hdrRT); }
+      if (linear && pathReady()) { pathTrace.step(camera, tex.version); pathTrace.blendInto(hdrRT, camera); }
       if (linear) { toneMat.uniforms.src.value = hdrRT.texture; toneMat.uniforms.exposure.value = renderer.toneMappingExposure; quadPass(toneMat, dofRT); }
-      if (blur) dofPass();
+      if (blur) dofPass(pathOnly);
       renderer.shadowMap.autoUpdate = keepShadows;
       if (shadowsWere && planeMirrors.length) camRender();
   }

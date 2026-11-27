@@ -14,7 +14,6 @@ internal static class CarModels
 {
     public const string ReleaseTag = "livrea-models";
     public const string ShowroomKey = "showroom";
-    private const string KeyResource = "livrea-model-key";
     private const string IndexName = "installed.json";
 
     private static string BaseUrl => $"https://github.com/{UpdateService.Repository}/releases/download/{ReleaseTag}/";
@@ -101,14 +100,19 @@ internal static class CarModels
         }
     }
 
+    private static Func<byte[]?>? _secret;
+
+    public static void UseSecret(Func<byte[]?> secret)
+    {
+        _secret = secret;
+        _keyRead = false;
+    }
+
     private static byte[]? ReadKey()
     {
-        var assembly = System.Reflection.Assembly.GetEntryAssembly();
-        using var stream = assembly?.GetManifestResourceStream(KeyResource);
-        if (stream is null) return null;
-        using var reader = new StreamReader(stream);
-        try { return CarModelPack.DeriveKey(Convert.FromBase64String(reader.ReadToEnd().Trim())); }
-        catch (FormatException) { return null; }
+        if (_secret?.Invoke() is not { Length: > 0 } secret) return null;
+        try { return CarModelPack.DeriveKey(secret); }
+        finally { CryptographicOperations.ZeroMemory(secret); }
     }
 
     public static CarModelEntry? Find(string key) => Catalog.FirstOrDefault(e => e.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
