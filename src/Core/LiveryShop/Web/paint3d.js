@@ -1684,7 +1684,7 @@ window.LiveryPaint3D = function (A) {
     return Math.exp(s / (EYE_SIZE * EYE_SIZE));
   }
   function eyeAdapt() {
-    const now = performance.now(), dt = eye.at ? Math.min(0.1, (now - eye.at) / 1000) : 0;
+    const now = performance.now(), dt = eye.at ? Math.min(0.5, (now - eye.at) / 1000) : 0;
     const inside = eyeEnclosed();
     if (!inside) {
       if (now - eye.outAt >= EYE_OUT_MS) { eye.outAt = now; const key = eyeKey(); eye.out = eye.out ? eye.out + (key - eye.out) * 0.5 : key; }
@@ -1918,7 +1918,7 @@ window.LiveryPaint3D = function (A) {
       renderer.shadowMap.autoUpdate = keepShadows;
       if (shadowsWere && planeMirrors.length) camRender();
   }
-  window.__dbg = () => ({ camera, camLight, camRender, eye, T, meshes, radius, carBox, cam, shown });
+  window.__dbg = () => ({ camera, camRender, meshes, model, T, cam, place, eye });
   function timeFrame() {
     const t = performance.now(), gap = t - lastFrameAt;
     lastFrameAt = t;
