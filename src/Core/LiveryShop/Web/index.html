@@ -444,6 +444,7 @@ details.more{margin-top:6px!important}details.more>summary{min-height:28px!impor
    <div class="f">
     <label class="w">Base color<input type="color" id="baseC" value="#f2f2f2"></label>
     <div class="chips" id="baseChips" style="grid-column:1/-1"></div>
+    <label class="w">Wheel color<input type="color" id="wheelC" value="#ffffff"></label>
     <label class="chk w"><input type="checkbox" id="baseClear">Transparent (no base color)</label>
     <label title="Set automatically from the car's template">Sheet size<span id="sizeS" class="ro">2048 × 2048</span></label>
    </div>
@@ -700,7 +701,7 @@ const FONTS=['Russo One','Bebas Neue','Oswald','Anton','Teko','Orbitron','Racing
 const ICONS={eyeOff:'<svg viewBox="0 0 18 18"><path d="M1 9s3-5.5 8-5.5S17 9 17 9s-3 5.5-8 5.5S1 9 1 9z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2.5 15.5l13-13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',unlock:'<svg viewBox="0 0 18 18"><rect x="3.5" y="8" width="11" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 8V5.5a3 3 0 015.8-1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',eye:'<svg viewBox="0 0 18 18"><path d="M1 9s3-5.5 8-5.5S17 9 17 9s-3 5.5-8 5.5S1 9 1 9z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="9" r="2.4" fill="currentColor"/></svg>',lock:'<svg viewBox="0 0 18 18"><rect x="3.5" y="8" width="11" height="8" rx="1.5" fill="currentColor"/><path d="M6 8V5.5a3 3 0 016 0V8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>'};
 let S=2048,nid=1,sels=[],sel=null,tool='select',drag=null,space=false,panMode=false,finView=false,clipBoard=null,editPts=false,penPts=null,hover=null,marq=null,guides={x:null,y:null},editWarp=false,gstop=0,gdrag=null,seam='',swapSel=null,v3=null,dropAt=null,viewMode='2d',lastPane='2d',map3d=null;
 const PR=2;let areaCan=null,RS=1;
-const doc={base:'#f2f2f2',layers:[],groups:{},guides:[],fin:{fin:'gloss',fm:0,fr:40,fc:0},fonts:[],clearBase:false,team:['#c8371e','#141210','#f2f2f2']}, assets={}, imgs={}, pcs={}, pcLoad={};
+const doc={base:'#f2f2f2',layers:[],groups:{},guides:[],fin:{fin:'gloss',fm:0,fr:40,fc:0},fonts:[],clearBase:false,wheel:null,team:['#c8371e','#141210','#f2f2f2']}, assets={}, imgs={}, pcs={}, pcLoad={};
 const tpl={layers:[],op:.7,show:true};
 const view={z:.3,x:0,y:0};
 const brush={color:'#141210',size:40,soft:.3,op:1,mirror:'',fin:'matte',back:false,flow:1,str:.6,space:.12,press:'size',tol:32,contig:true,color2:'#ffffff',gend:'clear',gtype:'linear',tip:'round'};
@@ -1123,8 +1124,14 @@ function renormBox(L){
 /* ---------- drawing ---------- */
 const in3d=()=>!!(v3&&v3.on&&(viewMode==='3d'||lastPane==='3d'));
 function resize(){const r=cv.getBoundingClientRect(),ow=W,oh=H;dpr=devicePixelRatio||1;W=r.width;H=r.height;if(ow&&oh){view.x+=(W-ow)/2;view.y+=(H-oh)/2}cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);rafQ=false;drawNow()}
-function fit(){if(v3&&v3.on){v3.frame();if(viewMode==='3d')return}if(!W)return;view.z=Math.min(W,H-56)*.94/S;view.x=(W-S*view.z)/2;view.y=(H-56-S*view.z)/2+6;draw()}
+function fit(){if(v3&&v3.on)v3.frame();fitPage()}
+function fitPage(){if(v3&&v3.on&&viewMode==='3d')return;if(!W)return;view.z=Math.min(W,H-56)*.94/S;view.x=(W-S*view.z)/2;view.y=(H-56-S*view.z)/2+6;draw()}
 let checker=null,rafQ=false;function draw(){if(rafQ)return;rafQ=true;requestAnimationFrame(()=>{rafQ=false;drawNow()})}
+function carDecals(c){
+ if(!tpl.show)return;c.save();c.beginPath();c.rect(0,0,S,S);c.clip();
+ guideView=true;try{for(const L of doc.layers)if(L.guide&&!L.hidden&&!groupHidden(L)&&/mandatory/i.test(String(L.tpath||'').replace(/_/g,' ')))put(c,L,false)}finally{guideView=false}
+ c.restore();
+}
 function drawTpl(c,z,grid){
  c.save();c.beginPath();c.rect(0,0,S,S);c.clip();
  if(doc.layers.some(l=>l.tpl)){guideView=true;try{for(const L of doc.layers)if(L.guide&&!L.hidden&&!groupHidden(L))put(c,L,false)}finally{guideView=false}}
@@ -1203,13 +1210,13 @@ function drawNow(){
 
 /* ---------- history & storage ---------- */
 let hist=[],hi=-1,storeT=null;
-const docData=()=>({S,base:doc.base,layers:doc.layers,groups:doc.groups,guides:doc.guides,fin:doc.fin,fonts:doc.fonts,clearBase:doc.clearBase,team:doc.team});
+const docData=()=>({S,base:doc.base,layers:doc.layers,groups:doc.groups,guides:doc.guides,fin:doc.fin,fonts:doc.fonts,clearBase:doc.clearBase,wheel:doc.wheel,team:doc.team});
 const snap=()=>JSON.stringify(docData(),(k,v)=>k[0]==='_'?undefined:v);
 function commit(sync=true){for(const g in doc.groups)if(!doc.layers.some(l=>l.group===g))delete doc.groups[g];const s0=hi>=0?hist[hi]:null,s1=snap();hist=hist.slice(0,hi+1);hlab=hlab.slice(0,hi+1);hist.push(s1);hlab.push(describe(s0,s1));if(hist.length>200){hist.shift();hlab.shift()}hi=hist.length-1;prune();store();ui();if(sync)scheduleSync()}
 function restore(s){
- const o=JSON.parse(s),ids=sels.map(l=>l.id);S=o.S;doc.base=o.base;doc.layers=o.layers;doc.groups=o.groups||{};doc.guides=o.guides||[];doc.fin=o.fin;doc.fonts=o.fonts||[];doc.clearBase=!!o.clearBase;if(o.team)doc.team=[...o.team];teamUI();
+ const o=JSON.parse(s),ids=sels.map(l=>l.id);S=o.S;doc.base=o.base;doc.layers=o.layers;doc.groups=o.groups||{};doc.guides=o.guides||[];doc.fin=o.fin;doc.fonts=o.fonts||[];doc.clearBase=!!o.clearBase;doc.wheel=o.wheel||null;if(o.team)doc.team=[...o.team];teamUI();
  nid=Math.max(nid,...doc.layers.map(l=>l.id+1),1);setSels(doc.layers.filter(l=>ids.includes(l.id)));
- $('#baseC').value=C(doc.base);$('#sizeS').textContent=S+' × '+S;carUI();ui();draw();store();scheduleSync();
+ $('#baseC').value=C(doc.base);$('#wheelC').value=doc.wheel||'#ffffff';$('#sizeS').textContent=S+' × '+S;carUI();ui();draw();store();scheduleSync();
 }
 function describe(a,b){
  if(!a)return'Opened the design';let A,B;try{A=JSON.parse(a);B=JSON.parse(b)}catch(e){return'Changed the design'}
@@ -1239,10 +1246,10 @@ function loadImg(id){const im=new Image();im.onload=()=>{draw();ui()};im.src=ass
 function loadProject(o,sync=true){
  if(!o||!Array.isArray(o.layers))throw new Error('Not a Livery Shop project');
  Object.assign(assets,o.assets||{});
- S=o.S||2048;doc.base=o.base||'#f2f2f2';doc.layers=o.layers.map(l=>Object.assign(base(l.type),l));doc.groups=o.groups||{};doc.guides=o.guides||[];doc.fin=o.fin||{fin:'gloss',fm:0,fr:40,fc:0};doc.fonts=[];doc.clearBase=!!o.clearBase;if(o.team)doc.team=[...o.team];teamUI();
+ S=o.S||2048;doc.base=o.base||'#f2f2f2';doc.layers=o.layers.map(l=>Object.assign(base(l.type),l));doc.groups=o.groups||{};doc.guides=o.guides||[];doc.fin=o.fin||{fin:'gloss',fm:0,fr:40,fc:0};doc.fonts=[];doc.clearBase=!!o.clearBase;doc.wheel=o.wheel||null;if(o.team)doc.team=[...o.team];teamUI();
  for(const id in o.assets||{}){if(id.startsWith('font:'))addFont(id.slice(5),o.assets[id]);else if(doc.layers.some(l=>l.type==='image'&&l.src===id))loadImg(id)}
  nid=Math.max(1,...doc.layers.map(l=>l.id+1));setSels([]);
- $('#baseC').value=C(doc.base);$('#sizeS').textContent=S+' × '+S;carUI();hist=[];hi=-1;commit(sync);fit();
+ $('#baseC').value=C(doc.base);$('#wheelC').value=doc.wheel||'#ffffff';$('#sizeS').textContent=S+' × '+S;carUI();hist=[];hi=-1;commit(sync);fit();
 }
 
 /* ---------- UI ---------- */
@@ -2209,16 +2216,16 @@ async function useTemplate(f){
   const ext=f.name.split('.').pop().toLowerCase();
   const t=ext==='psd'?await readPSD(await f.arrayBuffer()):ext==='tga'?readTGA(await f.arrayBuffer()):await readImage(f);
   if(ext!=='psd'&&t.layers.length===1)t.layers[0].name=f.name;
-  tpl.layers=t.layers;tpl.fileName=f.name;tpl.car=$('#carDir').value;$('#tplName').textContent='Loaded: '+f.name;tpl.show=true;wzTplNote();$('#tplB').setAttribute('aria-pressed','true');
+  tpl.layers=t.layers;tpl.w=t.w;tpl.fileName=f.name;tpl.car=$('#carDir').value;$('#tplName').textContent='Loaded: '+f.name;tpl.show=true;wzTplNote();$('#tplB').setAttribute('aria-pressed','true');
   if(t.w&&t.w!==S){setSize(t.w);commit()}
   tplToLayers(t,f.name);commit();
   fillSrc=null;tpl.spots=findSpots(t.layers);spotUI();
-  renderTplList();ui();fit();draw();toast('Template loaded into the Layers list.');
+  renderTplList();ui();fitPage();draw();toast('Template loaded into the Layers list.');
  }catch(err){toast(err.message||'Could not read that file.')}
 }
 function tplToLayers(t,file){
  const had=doc.layers.filter(l=>l.tpl);
- if(had.length&&had.every(l=>l.tpl===file))return;
+ if(had.length&&had.every(l=>l.tpl===file)){for(const l of had)l.tcar=tpl.car;return}
  doc.layers=doc.layers.filter(l=>!l.tpl);
  let left=t.layers.length;const loaded=()=>{if(--left===0){draw();ui()}};
  const k=S/(t.w||S),groups={},over=[],under=[],single=t.layers.length===1&&!t.layers[0].name.includes(' / ');
@@ -2229,12 +2236,20 @@ function tplToLayers(t,file){
   const c=l.canvas,id='a'+nid++;assets[id]=c.toDataURL('image/png');
   const im=new Image();im.onload=im.onerror=loaded;im.src=assets[id];imgs[id]=im;
   const name=(single?l.name:parts.slice(gname?1:0).join(' / ')).replace(/\.(tga|png|psd)$/i,'');
-  const L=base('image',{name,src:id,x:(l.left+c.width/2)*k,y:(l.top+c.height/2)*k,w:c.width*k,h:c.height*k,fill:'#888888',recolor:/car_pattern/i.test(l.name),locked:true,hidden:!!l.hid||(!guide&&/main car body/i.test(name)),tpl:file,tpath:l.name});
+  const L=base('image',{name,src:id,x:(l.left+c.width/2)*k,y:(l.top+c.height/2)*k,w:c.width*k,h:c.height*k,fill:'#888888',recolor:/car_pattern/i.test(l.name),locked:true,hidden:!!l.hid||(!guide&&/main car body/i.test(name)),tpl:file,tpath:l.name,tcar:tpl.car});
   if(g)L.group=g;if(guide)L.guide=true;
   (guide?over:under).push(L);
  }
  doc.layers=[...under,...doc.layers,...over];
 }
+function loadTemplate(){const key=$('#carDir').value;if(!hostInfo||!key||tpl.car===key||tpl.loading===key)return;tpl.loading=key;return Promise.resolve(getTemplate()).finally(()=>{if(tpl.loading===key)tpl.loading=null})}
+function templateWanted(key){try{return!(JSON.parse(localStorage.getItem('livrea.modelTemplates')||'{}')||{})[key]}catch(e){return true}}
+let autoTplT=0;
+function autoTemplate(){clearTimeout(autoTplT);autoTplT=setTimeout(()=>{
+ const key=$('#carDir').value;if(!hostInfo||!key||startOpen||!templateWanted(key)||doc.layers.some(l=>l.tpl&&(l.tcar===key||!l.tcar&&tpl.car===key)))return;
+ if(tpl.car===key&&tpl.layers.length){tplToLayers({w:tpl.w,layers:tpl.layers},tpl.fileName);commit();ui();draw();return}
+ loadTemplate();
+},300)}
 function syncTplOn(){if(!tpl.layers.length)return;const by=new Map(doc.layers.filter(l=>l.guide).map(l=>[l.tpath,l]));for(const t of tpl.layers){const L=by.get(t.name);t.on=!!L&&!L.hidden&&!groupHidden(L)}}
 function renderTplList(){if(tpl.layers.length)$('#tplNote').textContent='Template layers are in the Layers list. Layers in its guide groups are never exported.'}
 for(const id of['tplAlt','wzAlt'])$('#'+id).addEventListener('click',()=>$('#tplFile').click());
@@ -2279,7 +2294,7 @@ async function useLivery(paint,spec,label,keep){
  if(spec){const sc=readTGA(spec).layers[0].canvas,x=sc.getContext('2d'),d=x.getImageData(0,0,sc.width,sc.height);for(let q=3;q<d.data.length;q+=4)d.data[q]=255;x.putImageData(d,0,0);made.push(add(sc,{name:'Finish: '+label,specOnly:true}))}
  let at=0;while(at<doc.layers.length&&doc.layers[at].tpl&&!doc.layers[at].guide)at++;
  doc.layers.splice(at,0,...made);
- setSels([made[0]]);setTool('select');commit();fit();draw();
+ setSels([made[0]]);setTool('select');commit();fitPage();draw();
  toast(spec?'Livery and its finish loaded. Ctrl+Z takes them out.':'Livery loaded. Ctrl+Z takes it out.');
 }
 async function useLiveryFiles(files,keep){
@@ -2308,6 +2323,8 @@ $('#livFile').addEventListener('change',async e=>{const fs=[...e.target.files],a
 /* ---------- car settings ---------- */
 $('#baseC').addEventListener('input',e=>{doc.base=e.target.value;draw();colourChips()});
 $('#baseC').addEventListener('change',commit);
+$('#wheelC').addEventListener('input',e=>{doc.wheel=e.target.value;draw()});
+$('#wheelC').addEventListener('change',commit);
 function baseOff(){$('#baseC').disabled=!!doc.clearBase;$('#baseChips').style.opacity=doc.clearBase?'.45':'';$('#baseChips').style.pointerEvents=doc.clearBase?'none':''}
 function carUI(){
  const B=$('#baseFin');B.innerHTML=finUI(doc.fin,false).replace('>Finish<','>Base finish<');
@@ -2322,6 +2339,7 @@ const OPT_IDS=['cust','owner','numPaint','specOn','alpha32','carDir'];
 function saveOpts(){try{const o={};for(const id of OPT_IDS){const el=$('#'+id);o[id]=el.type==='checkbox'?el.checked:el.value}localStorage.setItem('liveryshop-opts',JSON.stringify(o))}catch(e){}}
 try{const o=JSON.parse(localStorage.getItem('liveryshop-opts')||'{}');for(const id of OPT_IDS)if(id in o){const el=$('#'+id);if(el.type==='checkbox')el.checked=o[id];else el.value=o[id]}if(!('cust' in o))$('#cust').value=localStorage.getItem('liveryshop-id')||''}catch(e){}
 for(const id of OPT_IDS)$('#'+id).addEventListener(id==='cust'?'input':'change',()=>{saveOpts();exportUI();if(dir)syncUI(folderMsg());scheduleSync()});
+$('#carDir').addEventListener('change',autoTemplate);
 function fileNames(){
  const team=$('#owner').value==='team',id=$('#cust').value.trim()||'ID';
  const t=team?'team_':'',n=$('#numPaint').checked?'num_':'';
@@ -2488,8 +2506,8 @@ async function need3d(){
   keepLive:L=>{const c=L._live;if(!c)return;const id='a'+nid++;assets[id]=c.toDataURL('image/png');pcs[id]=c;pcLoad[id]=Promise.resolve(c);L.src=id;delete L._live;draw()},
   newPaintLayer:(name,decal)=>{const L=base('paint',{name,x:S/2,y:S/2,w:S,h:S,src:null,decal});doc.layers.push(L);return L},
   carKey:()=>$('#carDir').value||'car',carName:k=>{k=k||$('#carDir').value;const o=opt(k);return o?o.textContent:'Car'},
-  modelState:k=>HOST?hostCall({type:'model',car:k},60000):Promise.resolve({state:'off'}),modelGet:k=>hostCall({type:'model-get',car:k},6*3600000),blender:()=>HOST?hostCall({type:'blender'},180000):Promise.resolve({found:false,host:false}),blenderRender:m=>hostCall({type:'blender-render',...m},45*60000),models:()=>HOST?hostCall({type:'models'},60000):Promise.resolve({list:[]}),setCar,versions:getVersions,openVersion,newDesign:openWizard,
-  templates:()=>!!hostInfo,loadTemplate:()=>{const key=$('#carDir').value;if(!hostInfo||!key||tpl.car===key||tpl.loading===key)return;tpl.loading=key;return Promise.resolve(getTemplate()).finally(()=>{if(tpl.loading===key)tpl.loading=null})}});
+  modelState:k=>HOST?hostCall({type:'model',car:k},60000):Promise.resolve({state:'off'}),modelGet:k=>hostCall({type:'model-get',car:k},6*3600000),blender:()=>HOST?hostCall({type:'blender'},180000):Promise.resolve({found:false,host:false}),blenderRender:m=>hostCall({type:'blender-render',...m},45*60000),models:()=>HOST?hostCall({type:'models'},60000):Promise.resolve({list:[]}),perf:m=>{if(HOST)HOST.postMessage({type:'perf',...m})},setCar,versions:getVersions,openVersion,newDesign:openWizard,
+  templates:()=>!!hostInfo,loadTemplate,carDecals,wheel:()=>doc.wheel});
  return v3;
 }
 async function setView(mode){
@@ -2499,7 +2517,7 @@ async function setView(mode){
  for(const[id,m]of[['v2dB','2d'],['v3B','3d'],['vbB','both']])$('#'+id).setAttribute('aria-pressed',mode===m);
  if(mode==='3d'&&PEN_TOOLS.has(tool)&&penPts){penPts=null;penUI()}
  if(v3)v3.set(mode!=='2d');
- showLink(null);resize();if(was!==mode)fit();draw();
+ showLink(null);resize();if(was!==mode)fitPage();draw();
 }
 function showLink(d){const m=$('#lnk');if(viewMode!=='both'||!d){m.classList.add('hidden');return}const[x,y]=d2s(d.x,d.y);m.style.left=x+'px';m.style.top=y+'px';m.classList.toggle('hidden',x<0||y<0||x>W||y>H)}
 $('#v2dB').addEventListener('click',()=>setView('2d'));
@@ -2533,7 +2551,7 @@ try{const v=+localStorage.getItem('liveryshop-split');if(v>=20&&v<=80)stage.styl
 $('#vdiv').addEventListener('pointerdown',e=>{
  const d=$('#vdiv');d.setPointerCapture(e.pointerId);
  const move=ev=>{const r=stage.getBoundingClientRect(),v=Math.max(20,Math.min(80,(ev.clientX-r.left)/r.width*100));stage.style.setProperty('--split',v.toFixed(1)+'%');resize();if(v3)v3.resize()};
- const up=()=>{d.removeEventListener('pointermove',move);d.removeEventListener('pointerup',up);try{localStorage.setItem('liveryshop-split',parseFloat(stage.style.getPropertyValue('--split'))||50)}catch(e){}fit()};
+ const up=()=>{d.removeEventListener('pointermove',move);d.removeEventListener('pointerup',up);try{localStorage.setItem('liveryshop-split',parseFloat(stage.style.getPropertyValue('--split'))||50)}catch(e){}fitPage()};
  d.addEventListener('pointermove',move);d.addEventListener('pointerup',up);
 });
 function toggleFin(){finView=!finView;$('#finB').setAttribute('aria-pressed',finView);draw();if(finView)toast('Finish view: red = metallic, green = roughness, blue = clearcoat.')}
@@ -2559,7 +2577,7 @@ $('#rotB').addEventListener('click',rotateView);
 $('#seamB').addEventListener('click',()=>{seam=seam===''?'x':seam==='x'?'y':'';const b=$('#seamB');b.setAttribute('aria-pressed',!!seam);b.textContent=seam==='y'?'Mirror guide ↕':seam==='x'?'Mirror guide ↔':'Mirror guide';draw()});
 $('#panB').addEventListener('click',()=>{panMode=!panMode;$('#panB').setAttribute('aria-pressed',panMode)});
 if(document.fonts)document.fonts.addEventListener('loadingdone',draw);
-const ro=new ResizeObserver(()=>{const ow=W,oh=H;resize();if(!ow||Math.abs(W-ow)>ow*.25||Math.abs(H-oh)>oh*.25)fit()});ro.observe(stage);
+const ro=new ResizeObserver(()=>{const ow=W,oh=H;resize();if(!ow||Math.abs(W-ow)>ow*.25||Math.abs(H-oh)>oh*.25)fitPage()});ro.observe(stage);
 
 
 /* ---------- modals: walkthrough, versions, help ---------- */
@@ -2573,7 +2591,7 @@ function openModal(id){$('#'+id).classList.remove('hidden')}
  $('#helpB').addEventListener('click',()=>{txt.scrollTop=0;requestAnimationFrame(spy)})}
 function closeModal(id){$('#'+id).classList.add('hidden')}
 document.querySelectorAll('.modal [data-close]').forEach(b=>b.addEventListener('click',()=>closeModal(b.closest('.modal').id)));
-document.querySelectorAll('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target===m&&m.id!=='wizard'&&m.id!=='startM')closeModal(m.id)}));
+document.querySelectorAll('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target===m&&m.id!=='wizard'&&m.id!=='startM'&&m.id!=='renderM')closeModal(m.id)}));
 addEventListener('keydown',e=>{if(e.key==='Escape')for(const id of['verM','helpM','renderM'])closeModal(id)},true);
 $('#helpB').addEventListener('click',()=>openModal('helpM'));
 let renderShown=null;
@@ -2629,7 +2647,7 @@ $('#wzSkip').addEventListener('click',()=>{closeModal('wizard');setupDone();if(!
 function setupDone(){try{localStorage.setItem('liveryshop-setup','1')}catch(e){}}
 async function startBlank(){
  const kept=doc.layers.length>0;if(kept)await saveVersion('Before new design');
- doc.base='#f2f2f2';doc.fin={fin:'gloss',fm:0,fr:40,fc:0};doc.clearBase=false;doc.layers=[];
+ doc.base='#f2f2f2';doc.fin={fin:'gloss',fm:0,fr:40,fc:0};doc.clearBase=false;doc.wheel=null;$('#wheelC').value='#ffffff';doc.layers=[];
  setSels([]);$('#baseC').value=C(doc.base);commit();fit();
  toast(kept?'Your previous design is saved under Versions.':'Ready. Add shapes, numbers, sponsors and logos from the left.');
 }
@@ -2720,7 +2738,7 @@ function sampleDesign(){
 }
 let startOpen=false;
 function openStart(){startOpen=true;$('#stFind').value='';openModal('startM');if(hostInfo)renderStart()}
-function closeStart(){startOpen=false;closeModal('startM')}
+function closeStart(){startOpen=false;closeModal('startM');autoTemplate()}
 function startCars(){
  const q=$('#stFind').value.trim().toLowerCase(),cars=[...$('#carDir').options].map(o=>({dir:o.value,name:o.textContent})).filter(c=>!q||c.name.toLowerCase().includes(q)||c.dir.toLowerCase().includes(q));
  $('#stCars').innerHTML=cars.length?cars.map(c=>`<li><button data-car="${esc(c.dir)}" title="${esc(c.name)}">${esc(c.name)}</button></li>`).join(''):`<li class="empty">${q?'No car matches.':'No cars found.'}</li>`;
@@ -2747,7 +2765,7 @@ $('#stRes').addEventListener('click',async e=>{
 async function clearForNew(k){
  closeStart();
  const kept=doc.layers.length>0;if(kept)await saveVersion('Before new design');
- doc.base='#f2f2f2';doc.fin={fin:'gloss',fm:0,fr:40,fc:0};doc.clearBase=false;doc.layers=[];doc.groups={};
+ doc.base='#f2f2f2';doc.fin={fin:'gloss',fm:0,fr:40,fc:0};doc.clearBase=false;doc.wheel=null;$('#wheelC').value='#ffffff';doc.layers=[];doc.groups={};
  if(tpl.car!==k){tpl.layers=[];tpl.fileName='';tpl.car=null;tpl.spots=[];$('#tplName').textContent='';spotUI()}
  hist=[];hi=-1;setSels([]);$('#baseC').value=C(doc.base);carUI();commit(false);fit();
  if(kept)toast('Your previous design is saved under Versions.');

@@ -81,18 +81,18 @@ window.LiverySets = function (T, renderer, changed) {
         if (area <= 0) continue;
         const cx = (v[0].x + v[1].x + v[2].x) / 3, cy = (v[0].y + v[1].y + v[2].y) / 3, cz = (v[0].z + v[1].z + v[2].z) / 3;
         const key = Math.floor(cx / cell) + ',' + Math.floor(cz / cell);
-        const b = bins.get(key) || { a: 0, down: 0, x: 0, y: 0, z: 0 };
+        const b = bins.get(key) || { a: 0, down: 0, at: new T.Vector3(), n: new T.Vector3() };
         b.a += area;
-        b.down += Math.max(0, -f.y / 2);
-        b.x += cx * area; b.y += cy * area; b.z += cz * area;
+        if (f.y < 0) {
+          b.down += area;
+          b.at.x += cx * area; b.at.y += cy * area; b.at.z += cz * area;
+          b.n.addScaledVector(f, 0.5);
+        }
         bins.set(key, b);
       }
     });
     const out = [];
-    for (const b of bins.values()) {
-      const c = new T.Vector3(b.x / b.a, b.y / b.a, b.z / b.a);
-      if (b.down > 0) out.push({ c, area: b.a, dir: new T.Vector3(0, -1, 0) });
-    }
+    for (const b of bins.values()) if (b.down > 0) out.push({ c: b.at.divideScalar(b.down), area: b.a, dir: b.n.normalize() });
     return out;
   }
 
@@ -130,6 +130,7 @@ window.LiverySets = function (T, renderer, changed) {
     let floorMesh = null, floorMat = null, panelMap = null, floorAlbedo = null;
     const emitters = [];
     const ptCell = new T.MeshStandardMaterial({ color: 0x000000, roughness: 1, emissive: 0xffffff, emissiveIntensity: meta.glow });
+    ptCell.userData.glow = meta.glow;
     const ptGlass = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, transparent: true, opacity: 0.06 });
     const ptMade = new Map();
     const cellMat = new T.MeshBasicMaterial({ color: new T.Color(meta.glow, meta.glow, meta.glow), toneMapped: true });
@@ -212,7 +213,7 @@ window.LiverySets = function (T, renderer, changed) {
       turn.add(mesh);
       mirrors.push({ mesh, mat, normal: n.clone().applyAxisAngle(up, turnBy).toArray(), point: o.clone().applyAxisAngle(up, turnBy).toArray(), blur: 0, clip: true });
     }
-    mirrors.push({ mesh: floorMesh, mat: floorMat, normal: [0, 1, 0], point: [0, 0, 0], blur: 1.2 });
+    mirrors.push({ mesh: floorMesh, mat: floorMat, normal: [0, 1, 0], point: [0, 0, 0], blur: 2, clip: true, gain: { value: 0.8 } });
     const rects = [], shares = [], panelRects = [], roomRects = [];
     const carAt = new T.Vector3(0, 0.4, 0), carReach = 2.8;
     for (const p of panels) {

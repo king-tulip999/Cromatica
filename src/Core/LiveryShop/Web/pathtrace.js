@@ -1,13 +1,22 @@
-window.LiveryPathTrace = function (T, renderer) {
-  const STILL_MS = 120, PREVIEW_SAMPLES = 64, HOLD_SAMPLES = 32, MAX_SAMPLES = 256, FADE_FROM = 4, FADE_TO = 12;
-  let lib = null, tracer = null, ptScene = null, lights = [], building = null, built = null, failed = null;
+window.LiveryPathTrace = function (T, renderer, glassCurve) {
+  const STILL_MS = 120, PREVIEW_SAMPLES = 64, HOLD_SAMPLES = 32, MAX_SAMPLES = 256, FADE_FROM = 4, FADE_TO = 12, MATCH_AT = 8, MATCH_SIZE = 64, INDIRECT_CLAMP = 10;
+  let lib = null, tracer = null, ptScene = null, lights = [], building = null, built = null, failed = null, headSrc = null;
+  const carMid = new T.Vector3();
   const camLast = new Float32Array(32);
   let paintAt = 0, sharp = false, holding = false, stale = false, traceVersion = 0, lastIllum = null, rejoin = false;
-  let camKey = '', movedAt = 0, lightKey = '', paintVersion = -1, cellMat = null, cleanFor = -1;
+  let camKey = '', movedAt = 0, lightKey = '', paintVersion = -1, cellMat = null, cleanFor = -1, matched = false;
   const quadCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), quadVS = 'varying vec2 vU;void main(){vU=uv;gl_Position=vec4(position.xy,0.0,1.0);}';
   const blendMat = new T.ShaderMaterial({
-    uniforms: { src: { value: null }, opacity: { value: 0 } }, depthTest: false, depthWrite: false, transparent: true, blending: T.NormalBlending, toneMapped: false, vertexShader: quadVS,
-    fragmentShader: 'uniform sampler2D src;uniform float opacity;varying vec2 vU;void main(){vec4 c=texture2D(src,vU);gl_FragColor=vec4(c.rgb,opacity*min(c.a,1.0));}'
+    uniforms: { src: { value: null }, opacity: { value: 0 }, gain: { value: 1 } }, depthTest: false, depthWrite: false, transparent: true, blending: T.NormalBlending, toneMapped: false, vertexShader: quadVS,
+    fragmentShader: 'uniform sampler2D src;uniform float opacity,gain;varying vec2 vU;void main(){vec4 c=texture2D(src,vU);gl_FragColor=vec4(c.rgb*gain,opacity*min(c.a,1.0));}'
+  });
+  const matchRT = new T.WebGLRenderTarget(MATCH_SIZE, MATCH_SIZE, { type: T.HalfFloatType, depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter });
+  const matchPx = new Uint16Array(MATCH_SIZE * MATCH_SIZE * 4);
+  const matchMat = new T.ShaderMaterial({
+    uniforms: { ras: { value: null }, pt: { value: null } }, depthTest: false, depthWrite: false, blending: T.NoBlending, toneMapped: false, vertexShader: quadVS,
+    fragmentShader: 'uniform sampler2D ras,pt;varying vec2 vU;float lum(vec3 c){return dot(c,vec3(0.2126,0.7152,0.0722));}'
+      + 'void main(){vec3 s=vec3(0.0);for(int i=0;i<4;i++){for(int j=0;j<4;j++){vec2 uv=vU+(vec2(float(i),float(j))-1.5)/' + (4 * MATCH_SIZE) + '.0;'
+      + 'float r=lum(texture2D(ras,uv).rgb),p=lum(texture2D(pt,uv).rgb);if(r>0.01&&r<1.5&&p<1.5)s+=vec3(r,p,1.0);}}gl_FragColor=vec4(s,1.0);}'
   });
   const half = { type: T.HalfFloatType, depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter };
   const gNormal = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, minFilter: T.NearestFilter, magFilter: T.NearestFilter });
@@ -52,7 +61,34 @@ window.LiveryPathTrace = function (T, renderer) {
     console.warn = () => { };
     try { tracer = new lib.WebGLPathTracer(renderer); } finally { console.warn = warn; }
     const mat = tracer._pathTracer.material;
-    mat.fragmentShader = mat.fragmentShader.replace('gl_FragColor.rgb += ( surf.emission * state.throughputColor );', 'if ( state.firstRay || state.transmissiveRay ) gl_FragColor.rgb += ( surf.emission * state.throughputColor );');
+    const edits = [
+      ['if ( ! state.firstRay && ! state.transmissiveRay ) {', 'if ( false ) {'],
+      ['color *= mix( vec3( 1.0 ), albedo.rgb, transmissionFactor );', 'color *= mix( vec3( 1.0 ), albedo.rgb, transmissionFactor * ( material.transparent ? albedo.a : 1.0 ) );'],
+      ['float bsdfEval(', 'vec3 ptSpecShare = vec3( 1.0 );\nuniform float ptClamp, ptHeadOn;\nuniform vec3 ptHeadPos, ptHeadColor;\nvec3 ptLimit( vec3 c, bool keep ) { float m = max( c.r, max( c.g, c.b ) ); return keep || m <= ptClamp ? c : c * ( ptClamp / m ); }\nfloat bsdfEval('],
+      ['gl_FragColor.rgb += directLightContribution( - ray.direction, surf, state, hitPoint );', 'gl_FragColor.rgb += ptLimit( directLightContribution( - ray.direction, surf, state, hitPoint ), state.firstRay );\n'
+        + 'if ( ptHeadOn > 0.5 ) { vec3 ptToHead = ptHeadPos - hitPoint; float ptHeadDist = length( ptToHead ); vec3 ptHeadDir = ptToHead / ptHeadDist;\n'
+        + 'if ( isDirectionValid( ptHeadDir, surf.normal, surf.faceNormal ) ) { Ray ptHeadRay; ptHeadRay.origin = hitPoint; ptHeadRay.direction = ptHeadDir; vec3 ptHeadPass;\n'
+        + 'if ( ! attenuateHit( state, ptHeadRay, ptHeadDist, ptHeadPass ) ) { vec3 ptHeadBsdf;\n'
+        + 'if ( bsdfResult( - ray.direction, ptHeadDir, surf, ptHeadBsdf ) > 0.0 ) gl_FragColor.rgb += ptLimit( ptHeadPass * ptHeadColor * state.throughputColor * ptHeadBsdf, state.firstRay ); } } }'],
+      ['vec3 halfVector = getHalfVector( wi, wo, surf.eta );', 'vec3 halfVector = getHalfVector( wi, wo, surf.eta );\nvec3 ptDiff = vec3( 0.0 );'],
+      ['color *= 1.0 - surf.transmission;', 'color *= 1.0 - surf.transmission;\nptDiff = color;'],
+      ['// retrieve specular rays for the shadows flag', 'ptSpecShare = clamp( 1.0 - ptDiff / max( color, vec3( 1e-6 ) ), 0.0, 1.0 );'],
+      ['float lightMaterialPdf = bsdfResult( worldWo, lightRec.direction, surf, sampleColor );', 'float lightMaterialPdf = bsdfResult( worldWo, lightRec.direction, surf, sampleColor );\nif ( lightRec.type == RECT_AREA_LIGHT_TYPE ) sampleColor *= 1.0 - ptSpecShare;'],
+      ['float misWeight = lightRec.type == SPOT_LIGHT_TYPE || lightRec.type == DIR_LIGHT_TYPE || lightRec.type == POINT_LIGHT_TYPE ? 1.0 : misHeuristic( lightPdf, lightMaterialPdf );', 'float misWeight = 1.0;'],
+      ['for ( int i = 0; i < bounces; i ++ ) {', 'vec3 ptHitShare = vec3( 1.0 ), ptNextShare = vec3( 1.0 );\nfor ( int i = 0; i < bounces; i ++ ) {'],
+      ['scatterRec = bsdfSample( - ray.direction, surf );', 'scatterRec = bsdfSample( - ray.direction, surf );\nptNextShare = ptSpecShare;'],
+      ['gl_FragColor.rgb += ( surf.emission * state.throughputColor );', 'gl_FragColor.rgb += ptLimit( surf.emission * state.throughputColor * ( state.firstRay || state.transmissiveRay ? vec3( 1.0 ) : ptHitShare ), state.firstRay || state.transmissiveRay );\nptHitShare = ptNextShare;'],
+    ];
+    let fs = mat.fragmentShader;
+    for (const [a, b] of edits) {
+      if (!fs.includes(a)) throw new Error('Path tracer shader changed: ' + a);
+      fs = fs.replace(a, b);
+    }
+    mat.fragmentShader = fs;
+    mat.uniforms.ptClamp = { value: INDIRECT_CLAMP };
+    mat.uniforms.ptHeadOn = { value: 0 };
+    mat.uniforms.ptHeadPos = { value: new T.Vector3() };
+    mat.uniforms.ptHeadColor = { value: new T.Vector3() };
     mat.needsUpdate = true;
     tracer.renderToCanvas = false;
     tracer.rasterizeScene = false;
@@ -61,7 +97,7 @@ window.LiveryPathTrace = function (T, renderer) {
     tracer.fadeDuration = 0;
     tracer.filterGlossyFactor = 0.5;
     tracer.textureSize.set(2048, 2048);
-    tracer.bounces = 4;
+    tracer.bounces = 8;
     detail(false, false);
     return lib;
   }
@@ -79,9 +115,37 @@ window.LiveryPathTrace = function (T, renderer) {
     return g;
   }
   function shown(o) { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; }
+  const glassCurves = new Map();
+  function glassCurveMap(map) {
+    if (!map || !map.image || !(glassCurve > 1)) return null;
+    if (glassCurves.has(map.image)) return glassCurves.get(map.image);
+    let tex = null;
+    try {
+      const img = map.image, w = Math.min(2048, img.width), h = Math.min(2048, img.height), c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const x = c.getContext('2d', { willReadFrequently: true });
+      x.drawImage(img, 0, 0, w, h);
+      const d = x.getImageData(0, 0, w, h), p = d.data;
+      for (let i = 0; i < p.length; i += 4) { const v = Math.round(255 * Math.pow(p[i + 3] / 255, glassCurve - 1)); p[i] = p[i + 1] = p[i + 2] = v; p[i + 3] = 255; }
+      x.putImageData(d, 0, 0);
+      tex = new T.CanvasTexture(c);
+      tex.flipY = map.flipY;
+      tex.wrapS = map.wrapS; tex.wrapT = map.wrapT;
+      tex.offset.copy(map.offset); tex.repeat.copy(map.repeat); tex.rotation = map.rotation; tex.center.copy(map.center);
+      tex.colorSpace = T.NoColorSpace;
+    } catch (e) { tex = null; }
+    glassCurves.set(map.image, tex);
+    return tex;
+  }
   function carMaterial(o) {
     const m = o.material;
     if (!m || Array.isArray(m) || !m.isMeshStandardMaterial) return null;
+    if (o.userData.glass) {
+      return new T.MeshPhysicalMaterial({
+        map: m.map, alphaMap: glassCurveMap(m.map), color: m.color, opacity: m.opacity, transparent: true, side: m.side,
+        roughness: Math.min(m.roughness, 0.05), metalness: 0, transmission: 1, ior: 1.5, thickness: 0
+      });
+    }
     if (m.clearcoat > 0) {
       const c = m.clone();
       c.roughness = Math.min(m.roughness, m.clearcoatRoughness + (m.roughness - m.clearcoatRoughness) * (1 - m.clearcoat));
@@ -97,7 +161,8 @@ window.LiveryPathTrace = function (T, renderer) {
     return m;
   }
 
-  async function build(car, room, pathLights, cells) {
+  async function build(car, room, pathLights, cells, head) {
+    headSrc = head || null;
     let count = 0, mats = 0;
     car.traverse(o => { if (o.isMesh && shown(o)) { count++; mats = (mats * 31 + (o.material ? o.material.id : 0)) % 1000000007; } });
     const key = [car.uuid, room.uuid, count, mats].join('|');
@@ -135,6 +200,7 @@ window.LiveryPathTrace = function (T, renderer) {
         return [r, l];
       });
       cellMat = cells;
+      new T.Box3().setFromObject(car).getCenter(carMid);
       albedoOf.clear();
       s.traverse(o => {
         if (!o.isMesh || albedoOf.has(o.material)) return;
@@ -148,7 +214,7 @@ window.LiveryPathTrace = function (T, renderer) {
       lightKey = '';
       camKey = '';
     })();
-    try { await building; return true; } catch (e) { built = null; ptScene = null; failed = key; window.__ptErr = String(e && e.stack || e); return false; } finally { building = null; }
+    try { await building; return true; } catch (e) { built = null; ptScene = null; failed = key; return false; } finally { building = null; }
   }
 
   function detail(on, hold) {
@@ -159,11 +225,23 @@ window.LiveryPathTrace = function (T, renderer) {
     tracer.reset();
   }
 
+  function aimHead() {
+    if (!tracer) return;
+    const u = tracer._pathTracer.material.uniforms, on = !!headSrc && headSrc.intensity > 0;
+    u.ptHeadOn.value = on ? 1 : 0;
+    if (!on) return;
+    const reach = headSrc.distance > 0 ? Math.max(0, 1 - headSrc.position.distanceTo(carMid) / headSrc.distance) : 1, k = headSrc.intensity * Math.PI * Math.pow(reach, headSrc.decay);
+    u.ptHeadPos.value.copy(headSrc.position);
+    u.ptHeadColor.value.set(headSrc.color.r * k, headSrc.color.g * k, headSrc.color.b * k);
+  }
+
   function syncLights() {
-    const key = lights.map(([r]) => r.intensity.toFixed(4) + r.color.getHexString()).join(',') + (cellMat ? cellMat.emissiveIntensity.toFixed(4) + cellMat.emissive.getHexString() : '');
+    const key = lights.map(([r]) => r.intensity.toFixed(4) + r.color.getHexString()).join(',') + (cellMat ? cellMat.emissiveIntensity.toFixed(4) + cellMat.emissive.getHexString() : '') + (headSrc && headSrc.intensity > 0 ? 'head' : '');
+    aimHead();
     if (key === lightKey) return;
     lightKey = key;
     for (const [r, l] of lights) { l.color.copy(r.color); l.intensity = r.intensity; }
+    tracer._pathTracer.material.uniforms.ptClamp.value = INDIRECT_CLAMP * (cellMat && cellMat.userData.glow ? cellMat.emissiveIntensity / cellMat.userData.glow : 1);
     tracer.updateLights();
     tracer.updateMaterials();
     stale = false;
@@ -182,6 +260,8 @@ window.LiveryPathTrace = function (T, renderer) {
       camKey = String(now);
       movedAt = now;
       if (stale) { tracer.updateMaterials(); stale = false; traceVersion++; }
+      aimHead();
+      tracer.updateLights();
       tracer.setCamera(camera);
       detail(false, false);
       return 0;
@@ -296,6 +376,8 @@ window.LiveryPathTrace = function (T, renderer) {
       joinMat.uniforms.alb.value = gAlbedo.texture;
       pass(joinMat, cleanRT);
     }
+    if (n < FADE_FROM) matched = false;
+    else if (!matched && n >= MATCH_AT && k < 1 && cleanFor === n) { matched = true; matchTo(target); }
     blendMat.uniforms.src.value = cleanRT.texture;
     blendMat.uniforms.opacity.value = k;
     renderer.autoClear = false;
@@ -304,9 +386,19 @@ window.LiveryPathTrace = function (T, renderer) {
     renderer.setRenderTarget(keep);
   }
 
+  function matchTo(raster) {
+    matchMat.uniforms.ras.value = raster.texture;
+    matchMat.uniforms.pt.value = cleanRT.texture;
+    renderer.autoClear = true;
+    pass(matchMat, matchRT);
+    renderer.readRenderTargetPixels(matchRT, 0, 0, MATCH_SIZE, MATCH_SIZE, matchPx);
+    let r = 0, p = 0, n = 0;
+    for (let i = 0; i < matchPx.length; i += 4) { r += T.DataUtils.fromHalfFloat(matchPx[i]); p += T.DataUtils.fromHalfFloat(matchPx[i + 1]); n += T.DataUtils.fromHalfFloat(matchPx[i + 2]); }
+    if (n > matchPx.length / 16 && p > 0) blendMat.uniforms.gain.value = Math.max(0.5, Math.min(3, r / p));
+  }
+
   function busy() { return !!tracer && !!ptScene && !building && (stale || !sharp || tracer.samples < MAX_SAMPLES); }
   function covered() { return opacity() >= 1; }
 
-  window.__ptDbg = () => ({ samples: tracer && tracer.samples, built, failed, building: !!building, lights: lights.length, sharp, holding, stale });
   return { build, step, blendInto, busy, covered, get samples() { return tracer ? tracer.samples : 0; } };
 };

@@ -37,6 +37,7 @@ window.LiveryPaint3D = function (A) {
     + '<label class="w">Focus blur<input type="range" data-l="blur" min="0" max="1" step="0.01"></label>'
     + '<div class="w"><label class="chk"><input type="checkbox" class="v3fast">Faster 3D</label><p class="note">Lower resolution, no glow or depth blur. Saved pictures stay full quality.</p></div>'
     + '<div class="w v3pathw hidden"><label class="chk"><input type="checkbox" class="v3path">Ray-traced lighting</label><p class="note">When the camera stops, the view turns into real light, shadows and reflections. Uses a lot of graphics power.</p></div>'
+    + '<div class="w v3test" style="grid-column:1/-1"><button class="btn" data-v3="test">Test this PC</button><p class="note v3testnote">Turns the car for about 10 seconds and measures how smoothly the 3D view runs, with and without Faster 3D.</p></div>'
     + '<div class="w v3blend" style="grid-column:1/-1"><button class="btn hidden" data-v3="blender2">Render in Blender</button><p class="note v3blendnote hidden"></p></div>'
     + '</div></div>'
     + '<div class="v3empty hidden"><p class="v3none">No 3D model yet.</p><button class="btn primary hidden" data-v3="dl"></button><p class="note v3dlnote hidden">Downloads once, then stays on this PC. Manage downloads in Settings.</p><button class="btn primary" data-v3="load">Load 3D model</button></div>'
@@ -266,6 +267,22 @@ window.LiveryPaint3D = function (A) {
   let fast3d = (() => { try { return localStorage.getItem('livrea-fast3d') === '1'; } catch (e) { return false; } })();
   let slowAsked = false, softwareChecked = false, lastFrameAt = 0;
   const frameGaps = [], SLOW_FRAME_MS = 1000 / 24;
+  const perfInfo = { gpu: '', vendor: '', webgl: 0, maxTexture: 0, maxSamples: 0, screen: '', ratio: 1, view: '', fast: false, car: '', loadMs: 0, firstLoad: false, full: null, faster: null, test: null };
+  let perfSentAt = 0, loadAt = 0, bench = null;
+  const round1 = v => Math.round(v * 10) / 10;
+  function perfSend(now) {
+    if (!A.perf || (!now && performance.now() - perfSentAt < 30000)) return;
+    perfSentAt = performance.now();
+    perfInfo.screen = Math.round(screen.width * (devicePixelRatio || 1)) + 'x' + Math.round(screen.height * (devicePixelRatio || 1));
+    perfInfo.ratio = devicePixelRatio || 1;
+    perfInfo.view = Math.round(W * dpr) + 'x' + Math.round(H * dpr);
+    perfInfo.fast = fast3d;
+    A.perf(perfInfo);
+  }
+  function frameSummary(gaps) {
+    const sorted = gaps.slice().sort((a, b) => a - b);
+    return { frameMs: round1(sorted[sorted.length >> 1]), slowMs: round1(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]), frames: sorted.length };
+  }
   const film = 1;
   function lightsKey(kind) { return 'liveryshop-lights-' + kind; }
   function loadLights(kind, fallback) {
@@ -595,9 +612,7 @@ window.LiveryPaint3D = function (A) {
       renderer.shadowMap.needsUpdate = true;
       mirrorOff.value = 1;
       if (garageSet.backdrop) garageSet.backdrop.visible = false;
-      for (const o of garageSet.emitters || []) o.visible = false;
       cubeCam.update(renderer, setScene);
-      for (const o of garageSet.emitters || []) o.visible = true;
       if (garageSet.backdrop) garageSet.backdrop.visible = true;
       mirrorOff.value = 0;
       renderer.setRenderTarget(eqRT);
@@ -928,7 +943,7 @@ window.LiveryPaint3D = function (A) {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vPmUv;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPmUv = uv;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D planeMirror, pmL1, pmL2;uniform vec2 planeMirrorRes, pmEdge;uniform vec3 pmNormal;uniform float pmGain, planeMirrorBlur, pmNear, pmFar, pmFacing, pmOff;varying vec2 vPmUv;')
         .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n#if defined( RE_IndirectSpecular )\n{ vec3 pmEnv = radiance; vec2 pmUv = gl_FragCoord.xy / planeMirrorRes;\n'
-          + 'vec3 pm0 = texture2D( planeMirror, pmUv ).rgb;\n'
+          + 'vec4 pmHit = texture2D( planeMirror, pmUv );\nvec3 pm0 = pmHit.rgb;\n'
           + 'float pmGap = 0.0;\n'
           + 'if ( planeMirrorBlur > 0.0 ) {\n'
           + 'vec4 pmP = texture2D( pmL1, pmUv );\n'
@@ -944,6 +959,7 @@ window.LiveryPaint3D = function (A) {
           + '#endif\n'
           + 'vec2 pmB = min( vPmUv, 1.0 - vPmUv );\n'
           + 'float pmK = ( pmEdge.x > 0.0 ? smoothstep( 0.0, pmEdge.x, pmB.x ) : 1.0 ) * ( pmEdge.y > 0.0 ? smoothstep( 0.0, pmEdge.y, pmB.y ) : 1.0 );\n'
+          + 'pmK *= pmHit.a;\n'
           + 'if ( pmFacing > 0.5 ) pmK *= smoothstep( 0.7071, 0.9995, dot( inverseTransformDirection( normal, viewMatrix ), pmNormal ) );\n'
           + 'radiance = mix( pmEnv, radiance, pmK * ( 1.0 - pmOff ) ) * pmGain; }\n#endif')
         .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular = vec3( 0.0 );');
@@ -969,9 +985,9 @@ window.LiveryPaint3D = function (A) {
     let src = pm.rt;
     for (let i = 0; i < 3; i++) {
       const dst = pm.lv[i], tmp = pm.tmp[i];
-      bloomBlurMat.uniforms.src.value = src.texture; bloomBlurMat.uniforms.dir.value.set(1.2 / tmp.width, 0);
+      bloomBlurMat.uniforms.src.value = src.texture; bloomBlurMat.uniforms.dir.value.set(1.5 / tmp.width, 0);
       quadPass(bloomBlurMat, tmp);
-      bloomBlurMat.uniforms.src.value = tmp.texture; bloomBlurMat.uniforms.dir.value.set(0, 1.2 / dst.height);
+      bloomBlurMat.uniforms.src.value = tmp.texture; bloomBlurMat.uniforms.dir.value.set(0, 1.5 / dst.height);
       quadPass(bloomBlurMat, dst);
       src = dst;
     }
@@ -1013,9 +1029,17 @@ window.LiveryPaint3D = function (A) {
         camera.matrixAutoUpdate = false;
         camera.matrix.multiplyMatrices(mirrorFlip, mirrorKeep);
         camera.updateMatrixWorld(true);
+        camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+        camera.matrixWorldAutoUpdate = false;
+        const st = renderer.state, setMat = st.setMaterial;
+        st.setMaterial = (m, cw) => setMat.call(st, m, !cw);
         const keepVis = pm.mesh.visible, keepClip = renderer.clippingPlanes;
         if (pm.clip) { mirrorClip.normal.copy(n); mirrorClip.constant = -(d + 0.002); renderer.clippingPlanes = [mirrorClip]; } else pm.mesh.visible = false;
+        const keepBg = setScene.background, keepClear = renderer.getClearColor(new T.Color()), keepAlpha = renderer.getClearAlpha();
         try {
+          setScene.background = null;
+          renderer.setClearColor(0x000000, 0);
+          pm.u.planeMirror.value = null;
           renderer.setRenderTarget(pm.rt);
           renderer.autoClear = false;
           renderer.clear();
@@ -1024,6 +1048,11 @@ window.LiveryPaint3D = function (A) {
           renderer.render(setScene, camera);
           renderer.render(scene, camera);
         } finally {
+          st.setMaterial = setMat;
+          pm.u.planeMirror.value = pm.rt.texture;
+          camera.matrixWorldAutoUpdate = true;
+          setScene.background = keepBg;
+          renderer.setClearColor(keepClear, keepAlpha);
           mirrorOff.value = 0;
           if (garageSet.mirrorGlow) garageSet.mirrorGlow.value = 1;
           pm.mesh.visible = keepVis;
@@ -1171,6 +1200,80 @@ window.LiveryPaint3D = function (A) {
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   const bodyMat = new T.MeshPhysicalMaterial({ map: tex, side: T.DoubleSide, clearcoatRoughness: 0.06 });
   const bodyGlassU = { bodyGlassMap: { value: null }, bodyGlassOn: { value: 0 } };
+  let wheelParts = [], wheelMats = [], wheelHex = null, wheelSwapT = 0;
+  const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  function wheelTint(part, hex) {
+    const src = part.src.data, out = part.out.data, n = src.length;
+    if (!hex) { out.set(src); }
+    else {
+      const wr = parseInt(hex.slice(1, 3), 16), wg = parseInt(hex.slice(3, 5), 16), wb = parseInt(hex.slice(5, 7), 16);
+      for (let i = 0; i < n; i += 4) {
+        const r = src[i], g = src[i + 1], b = src[i + 2], hi = Math.max(r, g, b), lo = Math.min(r, g, b);
+        const m = hi ? smooth(89, 153, hi) * (1 - smooth(0.12, 0.25, (hi - lo) / hi)) : 0;
+        const k = Math.min(1, (0.2126 * r + 0.7152 * g + 0.0722 * b) / 230);
+        out[i] = r + (wr * k - r) * m; out[i + 1] = g + (wg * k - g) * m; out[i + 2] = b + (wb * k - b) * m; out[i + 3] = src[i + 3];
+      }
+    }
+    part.ctx.putImageData(part.out, 0, 0);
+    part.tex.needsUpdate = true;
+  }
+  function wheelPart(mat) {
+    const map = mat.map, img = map.image, w = img.width, h = img.height;
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    const tex = new T.CanvasTexture(canvas);
+    for (const k of ['flipY', 'colorSpace', 'wrapS', 'wrapT', 'channel', 'anisotropy', 'magFilter', 'minFilter']) tex[k] = map[k];
+    tex.offset.copy(map.offset); tex.repeat.copy(map.repeat);
+    mat.map = tex; mat.needsUpdate = true;
+    return { mat, canvas, ctx, tex, src: ctx.getImageData(0, 0, w, h), out: ctx.createImageData(w, h) };
+  }
+  function swapWheelMats() {
+    for (const part of wheelParts) {
+      const next = part.mat.clone();
+      for (const m of meshes) {
+        if (m.userData.orig === part.mat) m.userData.orig = next;
+        if (m.material === part.mat) m.material = next;
+      }
+      part.mat.dispose();
+      part.mat = next;
+    }
+    camRender();
+  }
+  function syncWheel() {
+    const hex = (A.wheel && A.wheel()) || null;
+    if (hex === wheelHex) return;
+    const was = wheelHex;
+    wheelHex = hex;
+    if (!wheelParts.length) return;
+    for (const part of wheelParts) { try { wheelTint(part, hex); } catch (e) { } }
+    if (was !== undefined) { clearTimeout(wheelSwapT); wheelSwapT = setTimeout(swapWheelMats, 400); }
+  }
+  function findWheels(root, body) {
+    root.updateMatrixWorld(true);
+    const car = new T.Box3().setFromObject(root), mid = car.getCenter(new T.Vector3()), size = car.getSize(new T.Vector3()), len = Math.max(size.x, size.y, size.z);
+    const groups = new Map(), box = new T.Box3(), c = new T.Vector3(), s = new T.Vector3();
+    for (const m of meshes) {
+      if (body.includes(m) || m.userData.glass || !(m.userData.gltfMat >= 0)) continue;
+      box.setFromObject(m); box.getSize(s); box.getCenter(c);
+      const ax = ['x', 'y', 'z'].sort((a, b) => s[a] - s[b]), thin = s[ax[0]], mid2 = s[ax[1]], big = s[ax[2]];
+      if (big < 0.04 * len || Math.abs(mid2 - big) / big > 0.08 || thin > big * 0.8) continue;
+      const k = m.userData.gltfMat, g = groups.get(k) || { meshes: [], dia: 0, at: 0, out: 0 };
+      const off = Math.abs(c[ax[0]] - mid[ax[0]]);
+      g.meshes.push(m); g.dia = Math.max(g.dia, big); g.at += off; g.out += off + thin / 2;
+      groups.set(k, g);
+    }
+    const sets = [...groups.values()].filter(g => g.meshes.length >= 4);
+    if (!sets.length) return [];
+    const tire = sets.reduce((a, b) => (b.dia > a.dia ? b : a)), tireAt = tire.at / tire.meshes.length;
+    const keep = sets.filter(g => g.dia >= 0.4 * tire.dia && g.out / g.meshes.length >= tireAt);
+    const list = [], mats = new Set();
+    for (const g of keep) for (const m of g.meshes) { const mat = m.userData.orig; if (mat && mat.map && mat.map.image && !mat.transparent) { mats.add(mat); if (!list.includes(m.userData.gltfMat)) list.push(m.userData.gltfMat); } }
+    wheelParts = [];
+    for (const mat of mats) { try { wheelParts.push(wheelPart(mat)); } catch (e) { } }
+    return list;
+  }
   bodyMat.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, bodyGlassU);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D bodyGlassMap;uniform float bodyGlassOn;')
@@ -1471,6 +1574,7 @@ window.LiveryPaint3D = function (A) {
     if (A.paintHi) A.paintHi(tx, A.finView() ? 'spec' : 'color'); else A.paint(tx, A.finView() ? 'spec' : 'color');
     tx.setTransform(K, 0, 0, K, 0, 0);
     if (A.tpl.show && !shooting) A.drawTpl(tx, 1);
+    else if (shooting && A.carDecals) A.carDecals(tx);
     tx.setTransform(K, 0, 0, K, 0, 0);
     if (!shooting) A.overlay3d(tx, viewK());
     tx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1541,6 +1645,56 @@ window.LiveryPaint3D = function (A) {
     fragmentShader: 'uniform sampler2D src;uniform float exposure;varying vec2 vU;'
       + 'float filmic(float x){float t=(clamp(log2(max(x,1e-6)),-11.0,4.0)+3.5)/7.5;float y=((((((-0.496356*t+0.606281)*t+1.336041)*t-1.193663)*t-1.497628)*t+0.767292)*t+1.155027)*t+0.333220;return clamp(y,0.0,1.0);}'
       + 'void main(){vec4 c=texture2D(src,vU);c.rgb*=exposure;gl_FragColor=vec4(filmic(c.r),filmic(c.g),filmic(c.b),c.a);}' });
+  const EYE_SIZE = 32, EYE_MAX = 16, EYE_SECONDS = 0.6, EYE_OUT_MS = 500;
+  const eyeRT = RT(EYE_SIZE, EYE_SIZE, { type: T.HalfFloatType, depthBuffer: false });
+  const eyePx = new Uint16Array(EYE_SIZE * EYE_SIZE * 4);
+  const eyeMat = new T.ShaderMaterial({ uniforms: { src: { value: null } }, depthTest: false, depthWrite: false, blending: T.NoBlending, vertexShader: postQuadVS,
+    fragmentShader: 'uniform sampler2D src;varying vec2 vU;void main(){float s=0.0;for(int i=0;i<4;i++){for(int j=0;j<4;j++){vec3 c=texture2D(src,vU+(vec2(float(i),float(j))-1.5)/' + (4 * EYE_SIZE) + '.0).rgb;'
+      + 's+=log(clamp(dot(c,vec3(0.2126,0.7152,0.0722)),0.0,4.0)+1e-4);}}gl_FragColor=vec4(s/16.0,0.0,0.0,1.0);}' });
+  const eye = { gain: 1, out: 0, at: 0, outAt: 0, inside: false }, eyeIn = new T.Box3();
+  const EYE_CUBE = 16, EYE_COVERED = 0.85, eyeSpot = new T.Vector3(Infinity, 0, 0);
+  const eyeCubeRT = new T.WebGLCubeRenderTarget(EYE_CUBE, { depthBuffer: true }), eyeCube = new T.CubeCamera(0.005, 100, eyeCubeRT);
+  const eyeCubePx = new Uint8Array(EYE_CUBE * EYE_CUBE * 4), eyeMask = new T.MeshBasicMaterial({ color: 0xffffff, side: T.DoubleSide });
+  function eyeEnclosed() {
+    if (eyeSpot.distanceToSquared(camera.position) < radius * radius * 1e-6) return eye.inside;
+    eyeSpot.copy(camera.position);
+    eyeIn.copy(carBox).expandByScalar(-radius * 0.02);
+    if (carBox.isEmpty() || !eyeIn.containsPoint(eyeSpot)) return eye.inside = false;
+    const keepBg = scene.background, keepMask = scene.overrideMaterial, keepGround = ground.visible, keepClear = renderer.getClearColor(new T.Color()), keepAlpha = renderer.getClearAlpha(), keepShadow = renderer.shadowMap.autoUpdate, keepTarget = renderer.getRenderTarget();
+    scene.background = null; scene.overrideMaterial = eyeMask; ground.visible = false;
+    renderer.setClearColor(0x000000, 0); renderer.shadowMap.autoUpdate = false;
+    eyeCube.position.copy(eyeSpot);
+    eyeCube.update(renderer, scene);
+    scene.background = keepBg; scene.overrideMaterial = keepMask; ground.visible = keepGround;
+    renderer.setClearColor(keepClear, keepAlpha); renderer.shadowMap.autoUpdate = keepShadow; renderer.setRenderTarget(keepTarget);
+    let hit = 0, all = 0;
+    for (let face = 0; face < 6; face++) {
+      if (face === 3) continue;
+      renderer.readRenderTargetPixels(eyeCubeRT, 0, 0, EYE_CUBE, EYE_CUBE, eyeCubePx, face);
+      for (let i = 0; i < eyeCubePx.length; i += 4) { all++; if (eyeCubePx[i] > 0) hit++; }
+    }
+    return eye.inside = hit / all >= EYE_COVERED;
+  }
+  function eyeKey() {
+    eyeMat.uniforms.src.value = hdrRT.texture;
+    quadPass(eyeMat, eyeRT);
+    renderer.readRenderTargetPixels(eyeRT, 0, 0, EYE_SIZE, EYE_SIZE, eyePx);
+    let s = 0;
+    for (let i = 0; i < eyePx.length; i += 4) s += T.DataUtils.fromHalfFloat(eyePx[i]);
+    return Math.exp(s / (EYE_SIZE * EYE_SIZE));
+  }
+  function eyeAdapt() {
+    const now = performance.now(), dt = eye.at ? Math.min(0.1, (now - eye.at) / 1000) : 0;
+    const inside = eyeEnclosed();
+    if (!inside) {
+      if (now - eye.outAt >= EYE_OUT_MS) { eye.outAt = now; const key = eyeKey(); eye.out = eye.out ? eye.out + (key - eye.out) * 0.5 : key; }
+      if (eye.gain === 1) { eye.at = 0; return; }
+    }
+    const goal = inside && eye.out > 0 ? Math.max(1, Math.min(EYE_MAX, eye.out / Math.max(eyeKey(), 1e-4))) : 1;
+    eye.gain = shooting ? goal : eye.gain + (goal - eye.gain) * Math.min(1, dt / EYE_SECONDS);
+    if (Math.abs(goal - eye.gain) > goal * 0.01) { eye.at = now; camRender(); }
+    else { eye.gain = goal; eye.at = 0; }
+  }
   const dofDepthRT = RT(1, 1, { minFilter: T.NearestFilter, magFilter: T.NearestFilter });
   const dofDepthMat = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, side: T.DoubleSide });
   const dofUni = { b0: { value: bloomLevels[0].a.texture }, b1: { value: bloomLevels[1].a.texture }, b2: { value: bloomLevels[2].a.texture }, b3: { value: bloomLevels[3].a.texture }, b4: { value: bloomLevels[4].a.texture }, tStreak: { value: streakA.texture }, film: { value: 0 }, seed: { value: 0 }, glow: { value: 0 }, bloomK: { value: new T.Vector2(1, 1) }, tColor: { value: dofRT.texture }, tDepth: { value: dofDepthRT.texture }, res: { value: new T.Vector2(1, 1) }, focus: { value: 5 }, range: { value: 2 }, maxBlur: { value: 8 }, near: { value: 0.1 }, far: { value: 100 } };
@@ -1691,8 +1845,10 @@ window.LiveryPaint3D = function (A) {
       renderQ = false;
       if (!on || !W || warming || (model && garageSet.kind && !garageSet.group && !garageSet.failed)) return;
       timeFrame();
+      const drawAt = bench ? performance.now() : 0;
       drawFrame();
       drawOverlay();
+      if (bench) { renderer.getContext().finish(); bench.draws.push(performance.now() - drawAt); }
       if (busyWait) busyCheck();
       if (pathReady() && pathTrace.busy()) camRender();
     });
@@ -1713,13 +1869,13 @@ window.LiveryPaint3D = function (A) {
         pathLoading = true;
         const s = document.createElement('script');
         s.src = 'pathtrace.js';
-        s.onload = () => { pathTrace = window.LiveryPathTrace(T, renderer); pathLoading = false; camRender(); };
+        s.onload = () => { pathTrace = window.LiveryPathTrace(T, renderer, GLASS_CURVE); pathLoading = false; camRender(); };
         s.onerror = () => { pathLoading = false; };
         document.head.appendChild(s);
       }
       return false;
     }
-    pathTrace.build(model, garageSet.group, garageSet.pathLights, garageSet.pathCells).then(ok => { if (ok) camRender(); });
+    pathTrace.build(model, garageSet.group, garageSet.pathLights, garageSet.pathCells, camLight).then(ok => { if (ok) camRender(); });
     return true;
   }
   function drawFrame() {
@@ -1757,20 +1913,24 @@ window.LiveryPaint3D = function (A) {
       renderer.toneMapping = keepTone;
       renderer.shadowMap.autoUpdate = false;
       if (linear && pathReady()) { pathTrace.step(camera, tex.version); pathTrace.blendInto(hdrRT, camera); }
-      if (linear) { toneMat.uniforms.src.value = hdrRT.texture; toneMat.uniforms.exposure.value = renderer.toneMappingExposure; quadPass(toneMat, dofRT); }
+      if (linear) { eyeAdapt(); toneMat.uniforms.src.value = hdrRT.texture; toneMat.uniforms.exposure.value = renderer.toneMappingExposure * eye.gain; quadPass(toneMat, dofRT); }
       if (blur) dofPass(pathOnly);
       renderer.shadowMap.autoUpdate = keepShadows;
       if (shadowsWere && planeMirrors.length) camRender();
   }
+  window.__dbg = () => ({ camera, camLight, camRender, eye, T, meshes, radius, carBox, cam, shown });
   function timeFrame() {
     const t = performance.now(), gap = t - lastFrameAt;
     lastFrameAt = t;
-    if (fast3d || slowAsked || !model || gap > 250 || (pathTrace && pathTrace.busy())) return;
+    if (bench) { if (gap < 1000) bench.gaps.push(gap); return; }
+    if (!model || gap > 250 || (pathTrace && pathTrace.busy())) return;
     frameGaps.push(gap);
     if (frameGaps.length < 40) return;
-    const mid = frameGaps.slice().sort((a, b) => a - b)[frameGaps.length >> 1];
+    const now = frameSummary(frameGaps), kind = fast3d ? 'faster' : 'full', was = perfInfo[kind];
     frameGaps.length = 0;
-    if (mid > SLOW_FRAME_MS) slowNotice(false);
+    perfInfo[kind] = { frameMs: now.frameMs, slowMs: Math.max(now.slowMs, was ? was.slowMs : 0), frames: now.frames + (was ? was.frames : 0) };
+    perfSend(false);
+    if (!fast3d && !slowAsked && now.frameMs > SLOW_FRAME_MS) slowNotice(false);
   }
   const slowBox = wrap.querySelector('.v3slow'), fastBox = wrap.querySelector('.v3fast');
   function slowNotice(software) {
@@ -1787,7 +1947,46 @@ window.LiveryPaint3D = function (A) {
     softwareChecked = true;
     const c = renderer.getContext(), ext = c.getExtension('WEBGL_debug_renderer_info');
     const name = String(ext ? c.getParameter(ext.UNMASKED_RENDERER_WEBGL) : c.getParameter(c.RENDERER));
+    perfInfo.gpu = name;
+    perfInfo.vendor = String(ext ? c.getParameter(ext.UNMASKED_VENDOR_WEBGL) : c.getParameter(c.VENDOR));
+    perfInfo.webgl = renderer.capabilities.isWebGL2 ? 2 : 1;
+    perfInfo.maxTexture = c.getParameter(c.MAX_TEXTURE_SIZE) || 0;
+    perfInfo.maxSamples = renderer.capabilities.isWebGL2 ? c.getParameter(c.MAX_SAMPLES) || 0 : 0;
+    perfSend(true);
     if (/swiftshader|basic render|llvmpipe|software/i.test(name)) slowNotice(true);
+  }
+  const pause = ms => new Promise(ok => setTimeout(ok, ms));
+  async function runTest() {
+    if (bench || !model || !W || !on) return null;
+    const keep = { fast: fast3d, spin, yaw: cam.yaw, path: pathOn }, seq = loadSeq, result = {};
+    pathOn = false;
+    try {
+      for (const [kind, fast] of [['full', false], ['faster', true]]) {
+        fast3d = fast;
+        resize();
+        spin = true;
+        kick();
+        await pause(800);
+        if (!on || seq !== loadSeq) return null;
+        bench = { gaps: [], draws: [] };
+        await pause(4000);
+        const b = bench;
+        bench = null;
+        if (!on || seq !== loadSeq || b.gaps.length < 10) return null;
+        const f = frameSummary(b.gaps), d = frameSummary(b.draws);
+        result[kind] = { frameMs: f.frameMs, slowMs: f.slowMs, drawMs: d.frameMs, frames: f.frames };
+      }
+    } finally {
+      bench = null;
+      fast3d = keep.fast; spin = keep.spin; cam.yaw = keep.yaw; pathOn = keep.path;
+      frameGaps.length = 0;
+      resize();
+      render();
+      kick();
+    }
+    perfInfo.test = result;
+    perfSend(true);
+    return result;
   }
   function setFast(v) {
     fast3d = v;
@@ -1798,6 +1997,20 @@ window.LiveryPaint3D = function (A) {
     render();
   }
   fastBox.checked = fast3d;
+  const testBtn = wrap.querySelector('[data-v3=test]'), testNote = wrap.querySelector('.v3testnote');
+  const fpsText = r => r && r.frameMs > 0 ? Math.round(1000 / r.frameMs) + ' fps' : '–';
+  testBtn.addEventListener('click', async () => {
+    if (bench || !model) return;
+    testBtn.disabled = true;
+    testBtn.textContent = 'Testing…';
+    try {
+      const r = await runTest();
+      if (r) testNote.textContent = `Full quality: ${fpsText(r.full)} · Faster 3D: ${fpsText(r.faster)}. The diagnostic report in Settings includes these results.`;
+    } finally {
+      testBtn.disabled = false;
+      testBtn.textContent = 'Test this PC';
+    }
+  });
   fastBox.addEventListener('change', () => setFast(fastBox.checked));
   slowBox.addEventListener('click', e => {
     const b = e.target.closest('[data-v3]');
@@ -1911,6 +2124,7 @@ window.LiveryPaint3D = function (A) {
       c.width = c.height = A.S() * K;
       const cx = c.getContext('2d');
       if (A.paintHi) A.paintHi(cx, 'color'); else A.paint(cx, 'color');
+      if (A.carDecals) { cx.setTransform(K, 0, 0, K, 0, 0); A.carDecals(cx); cx.setTransform(1, 0, 0, 1, 0, 0); }
       const png = await new Promise(ok => c.toBlob(ok, 'image/png'));
       const livery = await new Promise(ok => { const rd = new FileReader(); rd.onload = () => ok(String(rd.result).split(',')[1]); rd.readAsDataURL(png); });
       model.updateMatrixWorld(true);
@@ -1930,7 +2144,8 @@ window.LiveryPaint3D = function (A) {
         camera: { position: camera.position.toArray(), quaternion: camera.quaternion.toArray(), fov: camera.fov },
         lights: { color: [col.r, col.g, col.b], level: stageLevel() },
         finish: { metal: f[0] / 255, rough: Math.max(0.04, f[1] / 255), coat: (1 - f[2] / 255) * Math.max(0, Math.min(1, 1.4 - f[1] / 90)) },
-        body, glass, cut, layers: layers.filter(i => !meshes.some(m => m.userData.body && !m.userData.layer && m.userData.gltfMat === i)), bodyGlass: bodyGlassU.bodyGlassOn.value > 0.5
+        body, glass, cut, layers: layers.filter(i => !meshes.some(m => m.userData.body && !m.userData.layer && m.userData.gltfMat === i)), bodyGlass: bodyGlassU.bodyGlassOn.value > 0.5,
+        wheels: wheelHex ? wheelMats.filter(i => !body.includes(i)) : [], wheelColor: wheelHex ? [1, 3, 5].map(i => parseInt(wheelHex.slice(i, i + 2), 16) / 255) : null
       };
       const r = await A.blenderRender({ car: loadedKey, livery, job });
       if (!r || r.error || !r.png) { A.toast((r && r.error) || 'Blender didn’t make the picture.'); return; }
@@ -1957,6 +2172,7 @@ window.LiveryPaint3D = function (A) {
 
   let texFresh = false, texBox = null;
   function redraw() {
+    syncWheel();
     const b = A.strokeBox ? A.strokeBox() : null;
     if (b && texFresh && !texDirty) texBox = texBox ? [Math.min(texBox[0], b[0]), Math.min(texBox[1], b[1]), Math.max(texBox[2], b[2]), Math.max(texBox[3], b[3])] : b;
     else texDirty = true;
@@ -2615,6 +2831,7 @@ window.LiveryPaint3D = function (A) {
     alphaPixels.set(img, a);
     return a;
   }
+  const GLASS_CURVE = 3;
   function glassy(m, map) {
     try {
       const uv = m.geometry.attributes.uv, idx = m.geometry.index;
@@ -2641,9 +2858,9 @@ window.LiveryPaint3D = function (A) {
     glass.userData.occ = false;
     glass.onBeforeCompile = sh => {
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <tonemapping_fragment>', (band ? 'if ( diffuseColor.a >= 0.5 || diffuseColor.a < 0.02 ) discard;\n' : '') + 'gl_FragColor = vec4( min( ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) * diffuseColor.a + reflectedLight.indirectSpecular + totalEmissiveRadiance, vec3( 64.0 ) ), diffuseColor.a );\n#include <tonemapping_fragment>');
+        .replace('#include <tonemapping_fragment>', (band ? 'if ( diffuseColor.a >= 0.5 || diffuseColor.a < 0.02 ) discard;\n' : '') + 'float glassA = pow( diffuseColor.a, ' + GLASS_CURVE.toFixed(1) + ' );\ngl_FragColor = vec4( min( ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) * glassA + reflectedLight.indirectSpecular + totalEmissiveRadiance, vec3( 64.0 ) ), glassA );\n#include <tonemapping_fragment>');
     };
-    glass.customProgramCacheKey = () => band ? 'clearGlassBand4' : 'clearGlass4';
+    glass.customProgramCacheKey = () => band ? 'clearGlassBand5' : 'clearGlass5';
     return glass;
   }
   function setBodyGlass(list) {
@@ -2717,6 +2934,9 @@ window.LiveryPaint3D = function (A) {
     for (const m of meshes) if (m.material) { m.material.side = T.DoubleSide; if (m.material.metalness > 0.5 && !m.material.metalnessMap) m.material.metalness = 0.1; }
     for (const m of meshes) cutOut(m, body.includes(m));
     for (const m of body) { m.userData.body = true; m.material = bodyMat; }
+    wheelMats = findWheels(root, body);
+    wheelHex = undefined;
+    syncWheel();
     markLayers(body);
     occPrep();
     setBodyGlass(body);
@@ -2733,7 +2953,7 @@ window.LiveryPaint3D = function (A) {
       const m = o.userData.orig || o.material;
       if (m && m !== bodyMat) { for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap']) if (m[k]) m[k].dispose(); m.dispose(); }
     });
-    model = null; meshes = [];
+    model = null; meshes = []; wheelParts = []; wheelMats = []; clearTimeout(wheelSwapT);
   }
 
   function upright(root) {
@@ -2840,7 +3060,7 @@ window.LiveryPaint3D = function (A) {
     if (garageSet.group) { busyStep('Lighting the car…', 0.92); await paintNow(); if (model !== car) return; captureEnv(); }
     else render();
   }
-  function busyDone() { if (model && busyWait) { try { localStorage.setItem(firstLoadKey, '1'); } catch (e) { } } busyWait = false; clearTimeout(busyTimer); busy.classList.add('hidden'); }
+  function busyDone() { if (model && busyWait && loadAt) { perfInfo.car = loadedKey || ''; perfInfo.loadMs = Math.round(performance.now() - loadAt); perfInfo.firstLoad = !seenLoad(); loadAt = 0; perfSend(true); } if (model && busyWait) { try { localStorage.setItem(firstLoadKey, '1'); } catch (e) { } } busyWait = false; clearTimeout(busyTimer); busy.classList.add('hidden'); }
   function busyCheck() { if (model && (!garageSet.kind || (garageSet.group && envReady))) busyDone(); }
   async function load() {
     const seq = ++loadSeq;
@@ -2875,6 +3095,7 @@ window.LiveryPaint3D = function (A) {
     if (!buf) { ox.clearRect(0, 0, ov.width, ov.height); renderer.clear(); return; }
     if (busy.classList.contains('hidden')) busyStart();
     busyStep('Reading the car…', 0.24);
+    loadAt = performance.now();
     busyWait = true; envReady = false;
     clearTimeout(busyTimer);
     busyTimer = setTimeout(busyDone, 120000);
@@ -3071,7 +3292,7 @@ window.LiveryPaint3D = function (A) {
     on = v;
     wrap.classList.toggle('on', v);
     stage.classList.toggle('is3d', v);
-    if (v) { checkSoftware(); resize(); if (!loadedKey || loadedKey.split('.')[0] !== A.carKey()) load(); else { texDirty = true; render(); } } else { hover = null; drag = null; if (A.link) A.link(null); }
+    if (v) { resize(); checkSoftware(); if (!loadedKey || loadedKey.split('.')[0] !== A.carKey()) load(); else { texDirty = true; render(); } } else { hover = null; drag = null; if (A.link) A.link(null); }
   }
 
   document.getElementById('carDir')?.addEventListener('change', () => { if (on) load(); });

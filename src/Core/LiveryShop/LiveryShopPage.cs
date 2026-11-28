@@ -515,6 +515,9 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
                 case "model-get":
                     Post(await ModelGetAsync(message, id));
                     break;
+                case "perf":
+                    ViewStats.Save(message, _demo);
+                    break;
                 case "blender":
                     Post(await BlenderStateAsync(id));
                     break;
@@ -660,15 +663,17 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         string? key = Text(message, "car");
         if (key is null || !CarModelPack.IsKey(key) || await Task.Run(() => CarModels.Read(key)) is not { } car)
             return new { id, error = "Load the car's 3D model first." };
-        if (!CarModels.HasLocal(BlenderRender.SceneKey))
+        await CarModels.RefreshAsync(_demo);
+        var sceneState = CarModels.StateOf(BlenderRender.SceneKey);
+        if (sceneState != CarModelState.Downloaded)
         {
-            await CarModels.RefreshAsync(_demo);
-            if (CarModels.Find(BlenderRender.SceneKey) is null) return new { id, error = "The showroom for Blender isn't available to download yet." };
+            bool haveOld = sceneState == CarModelState.UpdateAvailable;
+            if (!haveOld && CarModels.Find(BlenderRender.SceneKey) is null) return new { id, error = "The showroom for Blender isn't available to download yet." };
             Post(new { type = "blender-progress", text = "downloading" });
             try { await CarModels.DownloadAsync(BlenderRender.SceneKey, _demo); }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
             {
-                return new { id, error = "The showroom for Blender couldn't be downloaded: " + ex.Message };
+                if (!haveOld) return new { id, error = "The showroom for Blender couldn't be downloaded: " + ex.Message };
             }
         }
         if (await Task.Run(() => CarModels.Read(BlenderRender.SceneKey)) is not { } scene) return new { id, error = "The showroom for Blender couldn't be opened." };

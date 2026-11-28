@@ -4,6 +4,7 @@ from mathutils import Matrix, Vector, Quaternion
 ARGS = sys.argv[sys.argv.index('--') + 1:]
 JOB = json.load(open(ARGS[0], encoding='utf-8'))
 STATUS = JOB['status']
+GLASS_CURVE = 3.0
 
 
 def status(text):
@@ -122,7 +123,7 @@ def see_through(mat, node, original, below, clip=False):
     glossy.inputs['Roughness'].default_value = 0.03
     fresnel = nodes.new('ShaderNodeFresnel')
     fresnel.inputs['IOR'].default_value = 1.5
-    tinted = mix(alpha, nodes.new('ShaderNodeBsdfTransparent').outputs[0], diffuse.outputs[0])
+    tinted = mix(math('POWER', alpha, GLASS_CURVE), nodes.new('ShaderNodeBsdfTransparent').outputs[0], diffuse.outputs[0])
     pane = mix(fresnel.outputs[0], tinted, glossy.outputs[0])
     pane = mix(math('LESS_THAN', alpha, 0.02), pane, clear)
     links.new(mix(math('LESS_THAN', alpha, below), solid, pane), out.inputs['Surface'])
@@ -222,6 +223,46 @@ def film(path):
     image.save()
 
 
+def tint_wheels(indices, color):
+    if not indices or not color:
+        return
+    import numpy as np
+
+    def smooth(a, b, x):
+        t = np.clip((x - a) / (b - a), 0.0, 1.0)
+        return t * t * (3.0 - 2.0 * t)
+
+    done = {}
+    for index in indices:
+        mat = bpy.data.materials.get('livrea_m%d' % int(index))
+        node = principled(mat)
+        if node is None:
+            continue
+        link = node.inputs['Base Color'].links
+        tex = link[0].from_node if link and link[0].from_node.type == 'TEX_IMAGE' else None
+        if tex is None or tex.image is None:
+            continue
+        source = tex.image
+        if source.name not in done:
+            w, h = source.size
+            px = np.empty(w * h * 4, np.float32)
+            source.pixels.foreach_get(px)
+            px = px.reshape(-1, 4)
+            c = px[:, :3]
+            hi, lo = c.max(1), c.min(1)
+            sat = np.where(hi > 0, (hi - lo) / np.maximum(hi, 1e-6), 1.0)
+            mask = (smooth(0.35, 0.6, hi) * (1.0 - smooth(0.12, 0.25, sat)))[:, None]
+            level = np.clip((c @ np.array([0.2126, 0.7152, 0.0722], np.float32)) / 0.9, 0.0, 1.0)[:, None]
+            px[:, :3] = c + (np.array(color[:3], np.float32)[None, :] * level - c) * mask
+            tinted = bpy.data.images.new(source.name + ' wheel', w, h, alpha=True)
+            tinted.colorspace_settings.name = source.colorspace_settings.name
+            tinted.alpha_mode = source.alpha_mode
+            tinted.pixels.foreach_set(px.ravel())
+            tinted.pack()
+            done[source.name] = tinted
+        tex.image = done[source.name]
+
+
 def main():
     scene = bpy.context.scene
     status('device ' + gpu(scene))
@@ -296,6 +337,8 @@ def main():
                     see_through(mat, node, original, 0.5)
             elif original is not None:
                 see_through(mat, node, original, 1.01 if kind == 'glass' else 0.5, clip=kind == 'cut')
+
+    tint_wheels(JOB.get('wheels') or [], JOB.get('wheelColor'))
 
     cam = JOB['camera']
     q = cam['quaternion']
