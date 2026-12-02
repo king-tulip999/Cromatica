@@ -545,6 +545,7 @@ details.more{margin-top:6px!important}details.more>summary{min-height:28px!impor
  <div class="qbar hidden" id="qbar"></div>
  <div class="toast" id="toast" role="status"></div>
  <div class="pv hn hidden" id="repN" role="alert"><p>Your paint was replaced by another program, probably Trading Paints.</p><div class="pvh"><span style="flex:1"></span><button class="btn mini primary" id="repB">Put mine back</button></div></div>
+ <div class="pv hn hidden" id="heldN" role="alert"><p>Your car already has a paint Graphica didn’t make, probably your Trading Paints one. Graphica won’t save over it on its own, so your changes aren’t in iRacing yet.</p><div class="pvh"><span style="flex:1"></span><button class="btn mini primary" id="heldB" title="The paint that’s there now goes to the Recycle Bin">Save over it</button></div></div>
  <div class="pv slim hidden" id="tpN" title="When you join a session it can replace this paint with your Trading Paints one. Turn off this paint on Trading Paints while you design here."><div class="pvh"><b>Trading Paints is running</b><span style="flex:1"></span><button class="btn mini" id="tpX" aria-label="Hide">✕</button></div></div>
  <div class="hud">
   <span class="vmode tb" role="group" aria-label="View"><button class="btn" id="v2dB" aria-pressed="true" title="Flat paint sheet (2)">2D</button><button class="btn" id="v3B" aria-pressed="false" title="Paint on the 3D car (3)">3D</button><button class="btn" id="vbB" aria-pressed="false" title="Sheet and car side by side, both editable (4)">Split</button></span>
@@ -3086,6 +3087,7 @@ if(HOST){HOST.addEventListener('sharedbufferreceived',e=>{let d=e.additionalData
 let hostBusy=false,hostAgain=false,tpOn=false,tpHidden=false;
 function tpUI(){$('#tpN').classList.toggle('hidden',!tpOn||tpHidden)}
 $('#tpX').addEventListener('click',()=>{tpHidden=true;tpUI()});
+$('#heldB').addEventListener('click',async()=>{$('#heldN').classList.add('hidden');if(!await hostSave(true))$('#heldN').classList.remove('hidden')});
 $('#repB').addEventListener('click',async()=>{$('#repN').classList.add('hidden');if(!await hostSave(true))$('#repN').classList.remove('hidden')});
 async function hostSave(manual){
  const id=$('#cust').value.trim();
@@ -3095,8 +3097,10 @@ async function hostSave(manual){
   await fontsReady();if(!await ensurePaint()&&!manual)return false;const f=fileNames(),bpp=$('#alpha32').checked||doc.clearBase?32:24;
   const paintB64=tgaSheetB64('export',bpp);let specB64=null;if(f.spec){await new Promise(r=>setTimeout(r,0));specB64=tgaSheetB64('spec',32)}
   const files=[{name:f.paint,data:await paintB64}];if(specB64)files.push({name:f.spec,data:await specB64});
-  const r=await hostCall({type:'save',car:$('#carDir').value,files});
+  const r=await hostCall({type:'save',car:$('#carDir').value,files,auto:!manual});
   if(r.error){syncUI('Couldn\'t save: '+esc(r.error),true);if(manual)toast('Couldn\'t save: '+r.error);return false}
+  if(r.held){if($('#repN').classList.contains('hidden'))$('#heldN').classList.remove('hidden');syncUI('Not saved: the paint in iRacing isn\'t one Graphica made. Press Save to iRacing to save over it.',true);return false}
+  $('#heldN').classList.add('hidden');
   const t=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit',second:'2-digit'});
   syncUI(`Saved ${t} to <code>${pathHtml(r.folder)}</code>.${r.reloaded?' Reloaded on your car in the sim.':''}`);
   if(manual)toast(r.reloaded?'Saved and reloaded in the sim.':'Saved to iRacing.');
@@ -3104,7 +3108,7 @@ async function hostSave(manual){
  }catch(e){syncUI("Couldn't save: "+esc(e.message||String(e)),true);if(manual)toast("Couldn't save: "+(e.message||e));return false}
  finally{hostBusy=false;if(hostAgain){hostAgain=false;scheduleSync()}}
 }
-{const r=document.querySelector('aside.r'),col=document.createElement('div');col.className='rcol';r.replaceWith(col);col.append($('#repN'),$('#tpN'),$('#layP'),$('#laySplit'),r)}
+{const r=document.querySelector('aside.r'),col=document.createElement('div');col.className='rcol';r.replaceWith(col);col.append($('#repN'),$('#heldN'),$('#tpN'),$('#layP'),$('#laySplit'),r)}
 {const sp=$('#laySplit'),lp=$('#layP');try{const h=+localStorage.getItem('liveryshop-layh');if(h>0)lp.style.setProperty('--layH',h+'px')}catch(e){}
 sp.addEventListener('pointerdown',e=>{e.preventDefault();sp.setPointerCapture(e.pointerId);sp.classList.add('on');const y0=e.clientY,h0=lp.getBoundingClientRect().height,max=lp.parentElement.getBoundingClientRect().height-220;
  const mv=ev=>lp.style.setProperty('--layH',Math.round(Math.max(120,Math.min(max,h0+ev.clientY-y0)))+'px');

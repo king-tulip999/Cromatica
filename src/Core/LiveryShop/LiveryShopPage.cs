@@ -1199,19 +1199,22 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
             foreach (var file in list.EnumerateArray())
                 files.Add((Text(file, "name") ?? "", Convert.FromBase64String(Text(file, "data") ?? "")));
         if (files.Count == 0) throw new InvalidOperationException("There was nothing to save.");
+        bool auto = message.TryGetProperty("auto", out var a) && a.ValueKind == JsonValueKind.True;
         await _saveGate.WaitAsync();
-        try { return await SaveLockedAsync(car, files, id); }
+        try { return await SaveLockedAsync(car, files, id, auto); }
         finally { _saveGate.Release(); }
     }
 
     private readonly SemaphoreSlim _saveGate = new(1, 1);
     private CancellationTokenSource _renderStop = new();
 
-    private async Task<object> SaveLockedAsync(string? car, List<(string Name, byte[] Bytes)> files, int? id)
+    private async Task<object> SaveLockedAsync(string? car, List<(string Name, byte[] Bytes)> files, int? id, bool auto)
     {
+        var written = _written ??= new WrittenPaints(Path.Combine(Folder, "written.json"));
+        if (auto && await Task.Run(() => IracingPaint.NotOurs(car, files, written)) is { Count: > 0 } held)
+            return new { id, held };
         _guard?.Saving();
         string folder;
-        var written = _written ??= new WrittenPaints(Path.Combine(Folder, "written.json"));
         try { folder = await Task.Run(() => IracingPaint.Save(car, files, written, Path.Combine(Folder, "replaced"))); }
         catch
         {

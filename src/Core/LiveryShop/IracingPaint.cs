@@ -123,6 +123,19 @@ internal static partial class IracingPaint
         return folder;
     }
 
+    public static List<string> NotOurs(string? car, IReadOnlyList<(string Name, byte[] Bytes)> files, WrittenPaints written)
+    {
+        var held = new List<string>();
+        if (Folder is not { } paint || car is null || !IsCarDir(car)) return held;
+        foreach (var (name, bytes) in files)
+        {
+            if (!IsPaintFile(name)) continue;
+            string path = Path.Combine(paint, car, name);
+            if (written.NeedsKeeping(path, ReadExisting(path), bytes)) held.Add(name);
+        }
+        return held;
+    }
+
     private static void MoveWithRetry(string from, string to)
     {
         for (int attempt = 1; ; attempt++)
