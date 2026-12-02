@@ -119,7 +119,7 @@ internal static class Ui
 
     public static Thickness TabRowMargin => new(0, 0, 0, 12);
 
-    public const double PanelSpacing = 19;
+    public const double PanelSpacing = 12;
 
     public const double TwoCardsFrom = 1120;
 
@@ -583,9 +583,41 @@ internal static class Ui
         if (help is not null) AddInfo(heading, help);
         AutomationProperties.SetName(toggle, label);
         ToggleCards.Row(toggle, heading, null);
-        toggle.VerticalAlignment = VerticalAlignment.Center;
+        AsPageSwitch(toggle);
         row.Children.Add(toggle);
         return row;
+    }
+
+    public static void AsPageSwitch(CheckBox toggle)
+    {
+        toggle.Style = Res<Style>("PageSwitchRow");
+        toggle.HorizontalAlignment = HorizontalAlignment.Left;
+        toggle.VerticalAlignment = VerticalAlignment.Center;
+        if (toggle.Content is Panel { Children.Count: > 0 } row && row.Children[row.Children.Count - 1] is FrameworkElement text)
+            text.Margin = new Thickness(0, 0, 11, 0);
+    }
+
+    public static Tile OffBanner(string title, string detail, string turnOn, Action run)
+    {
+        var banner = Notice("Danger", "I.Alert", title, detail, (turnOn, run));
+        if (banner.Child is Grid grid) foreach (var button in grid.Children.OfType<Button>()) button.Style = Res<Style>("PrimaryButton");
+        banner.Margin = new Thickness(0, 0, 0, PanelSpacing);
+        return banner;
+    }
+
+    public static TextBox PathBox(TextBox box)
+    {
+        void ShowEnd()
+        {
+            if (box.IsKeyboardFocusWithin) return;
+            box.CaretIndex = box.Text.Length;
+            box.ScrollToHorizontalOffset(double.MaxValue);
+            box.ToolTip = box.Text.Length > 0 ? box.Text : null;
+        }
+        box.Loaded += (_, _) => box.Dispatcher.BeginInvoke(ShowEnd, System.Windows.Threading.DispatcherPriority.Loaded);
+        box.LostKeyboardFocus += (_, _) => ShowEnd();
+        box.TextChanged += (_, _) => { if (!box.IsKeyboardFocusWithin) ShowEnd(); };
+        return box;
     }
 
     public static TextBlock Text(string text, string style = "Body", double? size = null)
@@ -923,6 +955,7 @@ internal static class Ui
         {
             if (grid.ActualWidth <= 0) return;
             bool fill = grid.Parent is SettingsFlow { FillRows: true };
+            bool share = grid.Parent is SettingsFlow { ShareControlLane: true };
             bool spare = !fill && grid.ActualWidth > SettingLabelMax + SettingControlLane + 0.5;
             if (fill)
             {
@@ -933,7 +966,7 @@ internal static class Ui
                     label.Width = new GridLength(1, GridUnitType.Star);
                     lane.Width = GridLength.Auto;
                     lane.MaxWidth = double.PositiveInfinity;
-                    lane.SharedSizeGroup = SettingLaneGroup;
+                    lane.SharedSizeGroup = share ? SettingLaneGroup : null;
                     rest.Width = new GridLength(0);
                 }
             }
@@ -942,7 +975,7 @@ internal static class Ui
                 rest.Width = spare ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
                 lane.Width = spare ? GridLength.Auto : new GridLength(1000, GridUnitType.Star);
                 lane.MaxWidth = spare ? double.PositiveInfinity : SettingControlLane;
-                lane.SharedSizeGroup = spare ? SettingLaneGroup : null;
+                lane.SharedSizeGroup = spare && share ? SettingLaneGroup : null;
             }
             fe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             string key = title + "\n" + description + "\n" + text.Children.Count;

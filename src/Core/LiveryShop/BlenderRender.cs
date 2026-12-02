@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Core.Services;
@@ -23,6 +24,11 @@ internal static class BlenderRender
     public static Version? TooOld => _tooOld;
 
     public static bool Busy => Volatile.Read(ref _busy) != 0;
+
+    private static readonly string[] BuiltInScenes = ["studio", "space"];
+
+    public static bool IsBuiltInScene(JsonElement job) =>
+        job.TryGetProperty("scene", out var scene) && scene.ValueKind == JsonValueKind.String && BuiltInScenes.Contains(scene.GetString());
 
     public static async Task<BlenderInstall?> FindAsync()
     {
@@ -85,7 +91,7 @@ internal static class BlenderRender
 
     private static async Task<Version?> VersionOf(string exe)
     {
-        string file = Path.Combine(Path.GetTempPath(), "livrea-blender-" + Guid.NewGuid().ToString("N") + ".txt");
+        string file = Path.Combine(Path.GetTempPath(), "graphica-blender-" + Guid.NewGuid().ToString("N") + ".txt");
         try
         {
             string code = "import bpy;open(r'" + file.Replace("'", "") + "','w').write('%d.%d' % bpy.app.version[:2])";
@@ -106,6 +112,7 @@ internal static class BlenderRender
         try { process = Process.Start(info); }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { return false; }
         if (process is null) return false;
+        ChildJob.Add(process);
         using (process)
         {
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -129,26 +136,27 @@ internal static class BlenderRender
         }
     }
 
-    public static async Task<byte[]> RenderAsync(BlenderInstall blender, JsonElement job, byte[] car, byte[] scene, byte[] livery, Action<string> status, CancellationToken token)
+    public static async Task<byte[]> RenderAsync(BlenderInstall blender, JsonElement job, byte[] car, byte[]? scene, byte[] livery, Action<string> status, CancellationToken token)
     {
         if (Interlocked.Exchange(ref _busy, 1) != 0) throw new InvalidOperationException("Blender is already rendering a picture.");
-        string dir = Path.Combine(Path.GetTempPath(), "Livrea render " + Guid.NewGuid().ToString("N")[..8]);
+        string dir = Path.Combine(Path.GetTempPath(), "Graphica render " + Guid.NewGuid().ToString("N")[..8]);
         try
         {
+            SweepOldRenders();
             Directory.CreateDirectory(dir);
             string carPath = Path.Combine(dir, "car.glb"), scenePath = Path.Combine(dir, "scene.blend"), liveryPath = Path.Combine(dir, "livery.png");
             string scriptPath = Path.Combine(dir, "render.py"), jobPath = Path.Combine(dir, "job.json"), output = Path.Combine(dir, "render.png"), statusPath = Path.Combine(dir, "status.txt");
-            await File.WriteAllBytesAsync(carPath, LabelMaterials(car), token);
-            await File.WriteAllBytesAsync(scenePath, scene, token);
+            var node = JsonNode.Parse(job.GetRawText()) as JsonObject ?? throw new InvalidOperationException("The render settings were unreadable.");
+            await File.WriteAllBytesAsync(carPath, LabelMaterials(car, SolidParts(node)), token);
+            if (scene is not null) await File.WriteAllBytesAsync(scenePath, scene, token);
             await File.WriteAllBytesAsync(liveryPath, livery, token);
             await File.WriteAllTextAsync(scriptPath, Script(), token);
-            var node = JsonNode.Parse(job.GetRawText()) as JsonObject ?? throw new InvalidOperationException("The render settings were unreadable.");
             node["car"] = carPath;
             node["livery"] = liveryPath;
             node["output"] = output;
             node["status"] = statusPath;
             node["width"] = Math.Clamp(node["width"]?.GetValue<int>() ?? 1920, 64, 7680);
-            node["height"] = Math.Clamp(node["height"]?.GetValue<int>() ?? 1080, 64, 4320);
+            node["height"] = Math.Clamp(node["height"]?.GetValue<int>() ?? 1080, 64, 7680);
             node["samples"] = Math.Clamp(node["samples"]?.GetValue<int>() ?? 128, 1, 4096);
             await File.WriteAllTextAsync(jobPath, node.ToJsonString(), token);
             string last = "";
@@ -163,8 +171,9 @@ internal static class BlenderRender
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
-            if (!await RunAsync(blender.Exe, ["-b", scenePath, "--python", scriptPath, "--", jobPath], TimeSpan.FromMinutes(30), Tick, token))
-                throw new InvalidOperationException("Blender couldn't be started.");
+            string[] open = scene is null ? ["-b", "--factory-startup"] : ["-b", scenePath];
+            if (!await RunAsync(blender.Exe, [.. open, "--python", scriptPath, "--", jobPath], TimeSpan.FromMinutes(30), Tick, token))
+                throw new InvalidOperationException("Blender couldn't be started. Check that Blender 4.2 or newer is installed, then try again.");
             for (int i = 0; i < 20 && !File.Exists(output) && !last.StartsWith("error", StringComparison.Ordinal); i++) { await Task.Delay(250, token); Tick(); }
             if (File.Exists(output)) return await File.ReadAllBytesAsync(output, token);
             throw new InvalidOperationException(last.StartsWith("error", StringComparison.Ordinal)
@@ -182,14 +191,104 @@ internal static class BlenderRender
         }
     }
 
-    internal static byte[] LabelMaterials(byte[] glb)
+    private static void SweepOldRenders()
+    {
+        try
+        {
+            foreach (string old in Directory.EnumerateDirectories(Path.GetTempPath(), "Graphica render *"))
+                try { Directory.Delete(old, recursive: true); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static class ChildJob
+    {
+        private const int ExtendedLimitInformation = 9;
+        private const uint KillOnJobClose = 0x2000;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BasicLimits
+        {
+            public long PerProcessUserTimeLimit;
+            public long PerJobUserTimeLimit;
+            public uint LimitFlags;
+            public UIntPtr MinimumWorkingSetSize;
+            public UIntPtr MaximumWorkingSetSize;
+            public uint ActiveProcessLimit;
+            public UIntPtr Affinity;
+            public uint PriorityClass;
+            public uint SchedulingClass;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IoCounters
+        {
+            public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ExtendedLimits
+        {
+            public BasicLimits Basic;
+            public IoCounters Io;
+            public UIntPtr ProcessMemoryLimit;
+            public UIntPtr JobMemoryLimit;
+            public UIntPtr PeakProcessMemoryUsed;
+            public UIntPtr PeakJobMemoryUsed;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr CreateJobObject(IntPtr attributes, string? name);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimits info, int length);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+        private static readonly Lazy<IntPtr> Handle = new(() =>
+        {
+            IntPtr job = CreateJobObject(IntPtr.Zero, null);
+            if (job == IntPtr.Zero) return IntPtr.Zero;
+            var info = new ExtendedLimits { Basic = new BasicLimits { LimitFlags = KillOnJobClose } };
+            return SetInformationJobObject(job, ExtendedLimitInformation, ref info, Marshal.SizeOf<ExtendedLimits>()) ? job : IntPtr.Zero;
+        });
+
+        public static void Add(Process process)
+        {
+            try { if (Handle.Value != IntPtr.Zero) AssignProcessToJobObject(Handle.Value, process.Handle); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        }
+    }
+
+    internal static byte[] LabelMaterials(byte[] glb, IReadOnlyList<(int Mesh, int Primitive)>? solidParts = null)
     {
         if (glb.Length < 20 || BitConverter.ToUInt32(glb, 0) != 0x46546C67 || BitConverter.ToUInt32(glb, 16) != 0x4E4F534A) return glb;
         int jsonLength = BitConverter.ToInt32(glb, 12);
         if (jsonLength <= 0 || 20 + jsonLength > glb.Length) return glb;
         if (JsonNode.Parse(glb.AsSpan(20, jsonLength)) is not JsonObject root || root["materials"] is not JsonArray materials) return glb;
-        for (int i = 0; i < materials.Count; i++)
-            if (materials[i] is JsonObject material) material["name"] = "livrea_m" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        int originals = materials.Count;
+        for (int i = 0; i < originals; i++)
+            if (materials[i] is JsonObject material) material["name"] = "graphica_m" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (solidParts is { Count: > 0 } && root["meshes"] is JsonArray meshes)
+        {
+            var copies = new Dictionary<int, int>();
+            foreach (var (mesh, primitive) in solidParts)
+            {
+                if (mesh < 0 || mesh >= meshes.Count || meshes[mesh]?["primitives"] is not JsonArray primitives || primitive < 0 || primitive >= primitives.Count) continue;
+                if (primitives[primitive] is not JsonObject part || part["material"] is not JsonValue value || !value.TryGetValue(out int source) || source < 0 || source >= originals || materials[source] is not JsonObject original) continue;
+                if (!copies.TryGetValue(source, out int copy))
+                {
+                    var clone = original.DeepClone().AsObject();
+                    clone["name"] = "graphica_s" + source.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    materials.Add(clone);
+                    copy = materials.Count - 1;
+                    copies[source] = copy;
+                }
+                part["material"] = copy;
+            }
+        }
         byte[] json = System.Text.Encoding.UTF8.GetBytes(root.ToJsonString());
         int padded = (json.Length + 3) & ~3;
         int rest = glb.Length - 20 - jsonLength;
@@ -202,6 +301,16 @@ internal static class BlenderRender
         for (int i = 20 + json.Length; i < 20 + padded; i++) result[i] = 0x20;
         Array.Copy(glb, 20 + jsonLength, result, 20 + padded, rest);
         return result;
+    }
+
+    internal static List<(int Mesh, int Primitive)> SolidParts(JsonObject job)
+    {
+        var parts = new List<(int, int)>();
+        if (job["solidParts"] is not JsonArray list) return parts;
+        foreach (var item in list)
+            if (item is JsonArray pair && pair.Count == 2 && pair[0] is JsonValue a && pair[1] is JsonValue b && a.TryGetValue(out int mesh) && b.TryGetValue(out int primitive))
+                parts.Add((mesh, primitive));
+        return parts;
     }
 
     private static string Script()

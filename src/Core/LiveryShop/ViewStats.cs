@@ -93,14 +93,10 @@ internal static class ViewStats
         string screen = Text(root, "screen"), view = Text(root, "view");
         if (screen.Length > 0)
             yield return $"- Screen {screen} px at {Num(Double(root, "ratio") * 100, 0)}% scaling, 3D view {view} px";
-        yield return $"- Faster 3D: {(Bool(root, "fast") ? "on" : "off")}";
         string car = Text(root, "car");
         if (car.Length > 0)
             yield return $"- Last car opened: {car}, ready in {Num(Int(root, "loadMs") / 1000.0, 1)} {Units.S}{(Bool(root, "firstLoad") ? " (first load on this PC)" : "")}";
         yield return Frames("Full quality", root, "full");
-        yield return Frames("Faster 3D", root, "faster");
-        if (root.TryGetProperty("test", out var test) && test.ValueKind == JsonValueKind.Object)
-            yield return $"- PC test: full quality {Test(test, "full")}, Faster 3D {Test(test, "faster")}";
     }
 
     private static string Frames(string label, JsonElement root, string name)
@@ -109,13 +105,6 @@ internal static class ViewStats
             return $"- {label}: not measured yet";
         double ms = Double(f, "frameMs");
         return $"- {label}: {Num(ms, 1)} {Units.Ms} a frame ({Fps(ms)} fps), slowest 5% {Num(Double(f, "slowMs"), 1)} {Units.Ms}, {Int(f, "frames")} frames while moving";
-    }
-
-    private static string Test(JsonElement test, string name)
-    {
-        if (!test.TryGetProperty(name, out var t) || t.ValueKind != JsonValueKind.Object) return RaceFormat.Missing;
-        double ms = Double(t, "frameMs"), draw = Double(t, "drawMs");
-        return $"{Fps(ms)} fps ({Num(ms, 1)} {Units.Ms} a frame, drawing takes {Num(draw, 1)} {Units.Ms})";
     }
 
     private static string Fps(double ms) => ms > 0 ? Num(1000 / ms, 0) : RaceFormat.Missing;

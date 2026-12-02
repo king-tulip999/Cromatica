@@ -39,7 +39,15 @@ public partial class MainWindow : Window, IModalHost
     {
         _app = app;
         InitializeComponent();
-        Title = AppIdentity.Name;
+        Title = AppIdentity.DataName;
+        var tag = app.Demo ? (ScreenshotRunner.Active ? null : "Demo") : AppIdentity.DevBuild ? "Dev" : null;
+        if (tag is not null)
+        {
+            var chip = Ui.Chip(tag);
+            chip.Margin = new Thickness(10, 0, 0, 0);
+            chip.VerticalAlignment = VerticalAlignment.Center;
+            Brand.Children.Add(chip);
+        }
         Nav.Picked += OpenNavItem;
         Nav.GroupsMoved += MoveNavGroups;
         Nav.Searcher = Search;
@@ -123,6 +131,8 @@ public partial class MainWindow : Window, IModalHost
             if (!SetupOpen) LaunchLights.Play(Brand);
         };
         Activated += (_, _) => Motion.SetWindowActive(true);
+        Activated += (_, _) => IracingSetupDialog.Resume(this, _app);
+        _app.Watcher.Stopped += process => IracingSetupDialog.SimClosed(this, _app, process);
         Deactivated += (_, _) => Motion.SetWindowActive(false);
 
         Loaded += (_, _) =>
@@ -141,7 +151,8 @@ public partial class MainWindow : Window, IModalHost
     private async Task StartChecks()
     {
         if (await AppHomeDialog.Offer(this, _app)) return;
-        OldAppDialog.CheckLater(this, _app);
+        await OldAppDialog.CheckLater(this, _app);
+        IracingSetupDialog.CheckLater(this, _app);
     }
 
     private static (string Page, string? Anchor)? Moved(string? key) => key switch
@@ -276,7 +287,7 @@ public partial class MainWindow : Window, IModalHost
         double width = PageArea.ActualWidth;
         if (width <= 0) return;
         bool full = _current is not null && _pages.GetValueOrDefault(_current) is IFullWidthPage;
-        double frame = full ? width : Math.Min(Ui.PageWidth, width), offset = Math.Round((width - frame) / 2), body = offset + Ui.PageSide;
+        double frame = full ? width : Math.Min(Ui.PageWidth / WindowScale.Factor, width), offset = Math.Round((width - frame) / 2), body = offset + Ui.PageSide;
         if (Math.Abs(TitleLeft.Margin.Left - (BrandInset + offset)) > 0.1)
         {
             TitleLeft.Margin = new Thickness(BrandInset + offset, TitleLeft.Margin.Top, 0, 0);
@@ -481,7 +492,9 @@ public partial class MainWindow : Window, IModalHost
         }
 
         var order = _app.Config.Ui.NavOrder;
-        foreach (var page in _app.Plugins.Active.SelectMany(p => p.Pages.Where(page => p.ShowsPage(_app, page.Key))).OrderBy(p => order.IndexOf(p.Key) is var i && i >= 0 ? i : int.MaxValue))
+        int Rank(string key) => order.IndexOf(key) is var i && i >= 0 ? i
+            : Array.IndexOf(Plugins.PluginIds.VelocitaPageOrder, key) is var d && d >= 0 ? order.Count + d : int.MaxValue;
+        foreach (var page in _app.Plugins.Active.SelectMany(p => p.Pages.Where(page => p.ShowsPage(_app, page.Key))).OrderBy(p => Rank(p.Key)))
         {
             var p = page;
             Item(p.Key, p.Title, () => p.Create(_app, this));
@@ -729,7 +742,17 @@ public partial class MainWindow : Window, IModalHost
             _app.Hardware.Acquire(PageConsumer, fullTree: need == PageSensors.Full);
     }
 
-    internal void GoTo(string page, string? anchor, bool flash = true)
+    private const int RevealWaits = 30;
+
+    internal void GoTo(string page, string? anchor, bool flash = true) => GoTo(page, anchor, flash, 0);
+
+    private async Task GoToWhenBuilt(string page, string anchor, bool flash, int waits)
+    {
+        await Task.Delay(100);
+        if (_current == page) GoTo(page, anchor, flash, waits);
+    }
+
+    private void GoTo(string page, string? anchor, bool flash, int waits)
     {
         if (Moved(page) is { } moved)
         {
@@ -743,7 +766,7 @@ public partial class MainWindow : Window, IModalHost
         {
             if (PageFor(page) is IRevealAnchor hidden && Ui.FindAnchor((DependencyObject)hidden, anchor) is null && hidden.Reveal(anchor))
             {
-                GoTo(page, anchor, flash);
+                GoTo(page, anchor, flash, RevealWaits);
                 return;
             }
             if (PageFor(page) is { } p && Ui.FindAnchor(p, anchor) is { } target)
@@ -753,6 +776,11 @@ public partial class MainWindow : Window, IModalHost
                 target.UpdateLayout();
                 target.BringIntoView();
                 if (flash) HighlightAdorner.Flash(target);
+            }
+            else if (waits > 0)
+            {
+                _ = GoToWhenBuilt(page, anchor, flash, waits - 1);
+                return;
             }
             if (anchor == "settings.access" && PageFor(page) is Pages.SettingsPage settings)
                 _ = settings.OfferPawnIoAsync();
@@ -893,16 +921,37 @@ public partial class MainWindow : Window, IModalHost
         _ = RequestQuitAsync();
     }
 
+    private Task FlushPagesAsync() => Task.WhenAll(_pages.Values.OfType<IFlushOnQuit>().Select(page => page.FlushAsync()));
+
+    private async Task<bool> PagesAllowQuitAsync()
+    {
+        foreach (var page in _pages.Values.OfType<IConfirmQuit>())
+            if (!await page.ConfirmQuitAsync()) return false;
+        return true;
+    }
+
     internal async Task RequestQuitAsync()
     {
         if (_quitAsked) return;
         bool fansActive = !_app.Demo && _app.FanControlAvailable && _app.Config.Fans.Enabled;
-        if (!fansActive) { App.Quit(); return; }
+        if (!fansActive)
+        {
+            _quitAsked = true;
+            try
+            {
+                if (!await PagesAllowQuitAsync()) return;
+                await FlushPagesAsync();
+            }
+            finally { _quitAsked = false; }
+            App.Quit();
+            return;
+        }
         _quitAsked = true;
         try
         {
             ShowFromTray(null);
             if (SetupOpen) CloseSetup();
+            if (!await PagesAllowQuitAsync()) return;
             int choice = 0;
             var card = FanQuitCard(picked => choice = picked, out var keep);
             var shown = ShowModal(card);
@@ -913,7 +962,7 @@ public partial class MainWindow : Window, IModalHost
                 _app.Notify("Couldn't keep fan control running", $"The background helper didn't start, so {AppIdentity.Name} stays open. Quit again and pick Give fans back to close it.", NoticeKind.Error, important: true);
                 return;
             }
-            if (choice != 0) App.Quit();
+            if (choice != 0) { await FlushPagesAsync(); App.Quit(); }
         }
         finally { _quitAsked = false; }
     }
@@ -987,9 +1036,12 @@ public partial class MainWindow : Window, IModalHost
         FitToScale();
     }
 
+    internal void RefitScale() => FitScale();
+
     private void FitScale()
     {
-        if (ScreenshotRunner.DrawsAt96 || ActualWidth <= 0) return;
+        if (ScreenshotRunner.DrawsAt96) { WindowScale.Set(WindowScale.Factor); return; }
+        if (ActualWidth <= 0) return;
         WindowScale.Set(WindowScale.For(ActualWidth - Root.Margin.Left - Root.Margin.Right, ActualHeight - Root.Margin.Top - Root.Margin.Bottom));
     }
 
@@ -1021,7 +1073,7 @@ public partial class MainWindow : Window, IModalHost
 
     private void FitTextToDpi(double scale)
     {
-        bool scaled = scale > 1.01 && !ScreenshotRunner.DrawsAt96;
+        bool scaled = Math.Abs(scale - 1) > 0.01 && !ScreenshotRunner.DrawsAt96;
         TextOptions.SetTextFormattingMode(this, scaled ? TextFormattingMode.Ideal : TextFormattingMode.Display);
         TextOptions.SetTextRenderingMode(this, scaled ? TextRenderingMode.Grayscale : TextRenderingMode.ClearType);
         TextOptions.SetTextHintingMode(this, WindowScale.Current > 1 && !ScreenshotRunner.DrawsAt96 ? TextHintingMode.Fixed : TextHintingMode.Auto);
@@ -1313,6 +1365,7 @@ public partial class MainWindow : Window, IModalHost
         Ui.FitWordmark(Wordmark, height);
         double ruleY = ContentArea.RowDefinitions[0].Height.Value - TitleRule.Height + Math.Floor(TitleRule.Height / 2);
         TitleLeft.Margin = new Thickness(TitleLeft.Margin.Left, Math.Round((ruleY - height) / 2), 0, 0);
+        PageTools.Margin = new Thickness(0, Math.Round((ruleY - Ui.ControlHeight) / 2), PageTools.Margin.Right, 0);
         Nav.Height = Math.Max(1, ruleY);
         PlaceNav();
         ShowThemeLink(ThemeManager.Current.Link);
@@ -1362,13 +1415,30 @@ public partial class MainWindow : Window, IModalHost
 
     internal bool SetupOpen => SetupLayer.Visibility == Visibility.Visible;
 
+    internal bool ModalOpen => _modal is not null;
+
     internal void ShowSetup(bool firstRun)
     {
-        SetupContent.Content = new SetupScreen(_app, firstRun, () => CloseSetup());
+        SetupContent.Content = new SetupScreen(_app, firstRun, () => CloseSetup(), OpenFromWelcome);
         SetupLayer.BeginAnimation(OpacityProperty, null);
         SetupLayer.Opacity = 1;
         SetupLayer.Visibility = Visibility.Visible;
         Motion.Enter(SetupContent, distance: 10, durationMs: 260);
+    }
+
+    internal void ShowWelcome()
+    {
+        SetupContent.Content = new SetupScreen(_app, firstRun: false, () => CloseSetup(), OpenFromWelcome, welcome: true);
+        SetupLayer.BeginAnimation(OpacityProperty, null);
+        SetupLayer.Opacity = 1;
+        SetupLayer.Visibility = Visibility.Visible;
+        Motion.Enter(SetupContent, distance: 10, durationMs: 260);
+    }
+
+    private void OpenFromWelcome(string page)
+    {
+        CloseSetup();
+        Navigate(page);
     }
 
     internal void CloseSetup()

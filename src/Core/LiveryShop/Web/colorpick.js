@@ -18,9 +18,10 @@
     return '#' + toHex(f(5)) + toHex(f(3)) + toHex(f(1));
   }
   function hexToHsv(x) {
-    const m = /^#?([0-9a-f]{6})$/i.exec(String(x).trim());
+    const m = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(String(x).trim());
     if (!m) return null;
-    const n = parseInt(m[1], 16), r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+    const six = m[1].length === 3 ? m[1].replace(/./g, c => c + c) : m[1]; // #f80 shorthand, as in CSS
+    const n = parseInt(six, 16), r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
     const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
     let H = 0;
     if (d) H = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;

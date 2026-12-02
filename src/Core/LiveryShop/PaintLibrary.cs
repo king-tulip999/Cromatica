@@ -100,7 +100,7 @@ internal static partial class PaintLibrary
     {
         if (b.Length < 18 || b[1] != 0) return null;
         int type = b[2], width = b[12] | b[13] << 8, height = b[14] | b[15] << 8, bpp = b[16], desc = b[17];
-        if (type is not (2 or 3 or 10 or 11) || bpp is not (8 or 24 or 32) || width == 0 || height == 0) return null;
+        if (type is not (2 or 3 or 10 or 11) || bpp is not (8 or 24 or 32) || width == 0 || height == 0 || (long)width * height > 8192L * 8192) return null;
         bool gray = type is 3 or 11, rle = type >= 9;
         int size = bpp / 8, count = width * height, p = 18 + b[0], i = 0;
         var px = new byte[count * 4];

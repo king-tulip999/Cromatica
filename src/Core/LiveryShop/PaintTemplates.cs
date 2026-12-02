@@ -13,6 +13,7 @@ internal static partial class PaintTemplates
 
     private static readonly HttpClient Http = CreateClient();
     private static readonly Lazy<Dictionary<string, string>> CarFiles = new(() => Parse(ReadList()));
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> CheckedThisRun = new(StringComparer.OrdinalIgnoreCase);
 
     [GeneratedRegex(@"^\d{1,6}_template_[A-Za-z0-9_-]{1,40}\.zip$", RegexOptions.CultureInvariant)]
     private static partial Regex ZipName();
@@ -45,8 +46,21 @@ internal static partial class PaintTemplates
     public static async Task<string> GetAsync(string url, string folder)
     {
         string key = Path.GetFileNameWithoutExtension(new Uri(url).AbsolutePath);
+        string? cached = Cached(Path.Combine(folder, key));
+        if (cached is null) return await DownloadAsync(url, folder, key, null);
+        if (CheckedThisRun.TryAdd(key, true)) _ = RefreshQuietlyAsync(url, folder, key, cached);
+        return cached;
+    }
+
+    private static async Task RefreshQuietlyAsync(string url, string folder, string key, string cached)
+    {
+        try { await DownloadAsync(url, folder, key, cached); }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or InvalidDataException) { }
+    }
+
+    private static async Task<string> DownloadAsync(string url, string folder, string key, string? cached)
+    {
         string dir = Path.Combine(folder, key);
-        string? cached = Cached(dir);
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         if (cached is not null) request.Headers.IfModifiedSince = File.GetLastWriteTimeUtc(cached);
         try

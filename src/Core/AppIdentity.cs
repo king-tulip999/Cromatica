@@ -1,6 +1,8 @@
+using System.IO;
+
 namespace Core;
 
-public enum AppKind { Tecnica, Velocita, Livrea }
+public enum AppKind { Tecnica, Velocita, Graphica }
 
 public static class AppIdentity
 {
@@ -16,16 +18,20 @@ public static class AppIdentity
         SimHub = true;
     }
 
-    public static T Pick<T>(T tecnica, T velocita, T livrea) => Kind switch
+    public static T Pick<T>(T tecnica, T velocita, T graphica) => Kind switch
     {
         AppKind.Tecnica => tecnica,
-        AppKind.Livrea => livrea,
+        AppKind.Graphica => graphica,
         _ => velocita,
     };
 
-    public static string Name => Pick("Tecnica", "Velocita", "Livrea");
+    public static string Name => Pick("Tecnica", "Velocita", "Graphica");
 
-    public static string DataName => SimHub ? "Velocita SimHub" : Name;
+    public static bool DevBuild { get; } = File.Exists(Path.Combine(AppContext.BaseDirectory, "Core.dll"));
+
+    public static string ReleaseDataName => SimHub ? "Velocita SimHub" : Name;
+
+    public static string DataName => DevBuild && !SimHub ? Name + " Dev" : ReleaseDataName;
 
     public static string ExeName => Name + ".exe";
 
@@ -35,7 +41,7 @@ public static class AppIdentity
 
     public static bool IsVelocita => Kind == AppKind.Velocita;
 
-    public static bool IsLivrea => Kind == AppKind.Livrea;
+    public static bool IsGraphica => Kind == AppKind.Graphica;
 
     public static bool NeedsAdmin => IsTecnica;
 

@@ -26,17 +26,26 @@ internal static partial class IracingPaint
             try
             {
                 foreach (var dir in Directory.EnumerateDirectories(paint))
-                    dirs.Add(Path.GetFileName(dir));
+                    if (dirs.Contains(Path.GetFileName(dir)) || Directory.EnumerateFiles(dir, "*.tga").Any())
+                        dirs.Add(Path.GetFileName(dir));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
-        return dirs.Where(IsCarDir).Select(d => (d, NameOf(d))).OrderBy(c => c.Item2, StringComparer.OrdinalIgnoreCase).ToList();
+        return dirs.Where(IsCarDir).Select(d => (d, NameOf(d))).OrderBy(c => SortName(c.Item2), StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     public static bool IsCarDir(string dir) =>
-        dir.Length is > 0 and < 80 && dir.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && dir.Trim('.').Length > 0;
+        dir.Length is > 0 and < 80 && dir.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && dir.Trim('.').Length > 0 && !NotCarDirs.Contains(dir);
 
-    private static string NameOf(string dir)
+    private static readonly HashSet<string> NotCarDirs = new(["helmets", "suits"], StringComparer.OrdinalIgnoreCase);
+
+    public const string LegacyTag = "(L) ";
+
+    public static string SortName(string name) => name.StartsWith(LegacyTag, StringComparison.Ordinal) ? name[LegacyTag.Length..] : name;
+
+    private static string NameOf(string dir) => (SimRacing.Setups.SetupCars.IsLegacy(dir) ? LegacyTag : "") + PlainNameOf(dir);
+
+    private static string PlainNameOf(string dir)
     {
         if (CarArt.KeyOfDir(dir) is not { } key) return dir;
         var words = key.Split('-', StringSplitOptions.RemoveEmptyEntries)
@@ -59,23 +68,68 @@ internal static partial class IracingPaint
         return (null, null);
     }
 
+    public static List<(long Id, bool Team, string Name)> Identities()
+    {
+        var found = new List<(long Id, bool Team, string Name)>();
+        if (IracingPaths.FindDocumentsFolder() is not { } documents) return found;
+        var telemetry = Path.Combine(documents, "telemetry");
+        if (!Directory.Exists(telemetry)) return found;
+        try
+        {
+            foreach (var file in new DirectoryInfo(telemetry).EnumerateFiles("*.ibt").OrderByDescending(f => f.LastWriteTimeUtc).Take(12))
+            {
+                if (LiveryPictures.Session(file.FullName)?.Player is not { } player) continue;
+                if (player.UserId > 0 && !found.Any(f => !f.Team && f.Id == player.UserId)) found.Add((player.UserId, false, player.Name));
+                if (player.TeamId > 0 && player.TeamId != player.UserId && !found.Any(f => f.Team && f.Id == player.TeamId)) found.Add((player.TeamId, true, player.TeamName));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return found;
+    }
+
     public static string Save(string? car, IReadOnlyList<(string Name, byte[] Bytes)> files, WrittenPaints written, string keptFolder)
     {
-        if (Folder is not { } paint) throw new InvalidOperationException("iRacing's Documents folder wasn't found. Is iRacing installed?");
+        if (Folder is not { } paint) throw new InvalidOperationException("Documents\\iRacing wasn't found. Start iRacing once so it creates it, then save again.");
         if (car is null || !IsCarDir(car)) throw new InvalidOperationException("Pick the car in the Export tab first.");
         string folder = Path.Combine(paint, car);
         Directory.CreateDirectory(folder);
-        foreach (var (name, bytes) in files)
-        {
+        foreach (var (name, _) in files)
             if (!IsPaintFile(name)) throw new InvalidOperationException($"“{name}” isn't an iRacing paint file name.");
-            string path = Path.Combine(folder, name), temp = path + ".tmp";
-            if (written.NeedsKeeping(path, ReadExisting(path), bytes)) Keep(path, Path.Combine(keptFolder, Path.GetFileName(folder)));
-            File.WriteAllBytes(temp, bytes);
-            File.Move(temp, path, overwrite: true);
-            written.Record(path, bytes);
+        var temps = new List<string>();
+        try
+        {
+            foreach (var (name, bytes) in files)
+            {
+                string temp = Path.Combine(folder, name) + ".tmp";
+                temps.Add(temp);
+                File.WriteAllBytes(temp, bytes);
+            }
+            foreach (var (name, bytes) in files)
+            {
+                string path = Path.Combine(folder, name), temp = path + ".tmp";
+                if (written.NeedsKeeping(path, ReadExisting(path), bytes)) Keep(path, Path.Combine(keptFolder, Path.GetFileName(folder)));
+                MoveWithRetry(temp, path);
+                temps.Remove(temp);
+                written.Record(path, bytes);
+            }
         }
-        written.Store();
+        finally
+        {
+            foreach (string temp in temps)
+                try { File.Delete(temp); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            written.Store();
+        }
         return folder;
+    }
+
+    private static void MoveWithRetry(string from, string to)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try { File.Move(from, to, overwrite: true); return; }
+            catch (IOException) when (attempt < 6) { Thread.Sleep(200); }
+        }
     }
 
     private static byte[]? ReadExisting(string path) => File.Exists(path) ? File.ReadAllBytes(path) : null;

@@ -66,8 +66,9 @@ internal static class SearchSources
             bool tree = e.Id.StartsWith("hud.", StringComparison.Ordinal) && !e.Id.StartsWith("hud.vr.", StringComparison.Ordinal);
             yield return new SearchEntry(e.Label, e.Note ?? "", where, e.Page, anchor, "keybind keybinds key keys shortcut hotkey " + where)
             {
-                Filter = e.Owner is HotkeyOwner.Iracing || tree ? e.Label : null,
+                Filter = e.Owner is HotkeyOwner.Iracing ? e.Label : null,
                 Locate = tree ? Pages.RaceHudSection.ShortKeybindLabel(e.Label) : e.Label,
+                LocateOptional = tree,
             };
         }
     }
@@ -92,7 +93,7 @@ internal static class SearchSources
         foreach (var s in Pages.IracingControllerSection.SearchableSettings(app))
         {
             if (string.IsNullOrWhiteSpace(s.Def.Label)) continue;
-            yield return new SearchEntry(s.Def.Label, s.Def.Help, "iRacing Controller › " + s.SectionInfo.Name, "simracing", IracingAnchor,
+            yield return new SearchEntry(s.Def.Label, s.Def.Help, "iRacing Controller › " + s.SectionInfo.Name, "controller", IracingAnchor,
                 $"iracing setting ini {s.Key} {s.Def.Section} {Path.GetFileNameWithoutExtension(s.Def.File)}")
             {
                 Filter = s.Def.Label + " " + s.Key, Locate = s.Def.Label,

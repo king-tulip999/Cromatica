@@ -10,9 +10,11 @@ namespace Core.LiveryShop;
 
 internal enum CarModelState { NotDownloaded, Downloaded, UpdateAvailable, Downloading }
 
+internal sealed class DownloadStoppedException() : TaskCanceledException("The download was stopped.");
+
 internal static class CarModels
 {
-    public const string ReleaseTag = "livrea-models";
+    public const string ReleaseTag = "graphica-models";
     public const string ShowroomKey = "showroom";
     private const string IndexName = "installed.json";
 
@@ -49,7 +51,7 @@ internal static class CarModels
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {
             string models = Path.Combine(dir.FullName, "models");
-            if (Directory.Exists(Path.Combine(dir.FullName, "src", "Livrea")) && Directory.Exists(models)) return models;
+            if (Directory.Exists(Path.Combine(dir.FullName, "src", "Graphica")) && Directory.Exists(models)) return models;
         }
         return null;
     }
@@ -115,15 +117,38 @@ internal static class CarModels
         finally { CryptographicOperations.ZeroMemory(secret); }
     }
 
-    public static CarModelEntry? Find(string key) => Catalog.FirstOrDefault(e => e.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+    private static (IReadOnlyList<CarModelEntry> For, Dictionary<string, CarModelEntry> Map)? _byKey;
 
-    private static Dictionary<string, string> Installed => _installed ??= LoadIndex();
+    public static CarModelEntry? Find(string key)
+    {
+        var list = Catalog;
+        var cache = _byKey;
+        if (cache is null || !ReferenceEquals(cache.Value.For, list))
+        {
+            var map = new Dictionary<string, CarModelEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in list) map.TryAdd(entry.Key, entry);
+            cache = (list, map);
+            _byKey = cache;
+        }
+        return cache.Value.Map.TryGetValue(key, out var found) ? found : null;
+    }
+
+    private static readonly object IndexGate = new();
+
+    private static Dictionary<string, string> Installed
+    {
+        get { lock (IndexGate) return _installed ??= LoadIndex(); }
+    }
 
     private static Dictionary<string, string> LoadIndex()
     {
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
+            if (Directory.Exists(Folder))
+                foreach (string leftover in Directory.EnumerateFiles(Folder, "*.download"))
+                    try { File.Delete(leftover); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             string path = Path.Combine(Folder, IndexName);
             if (!File.Exists(path)) return map;
             foreach (var (key, hash) in JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path)) ?? new())
@@ -137,7 +162,9 @@ internal static class CarModels
     {
         Directory.CreateDirectory(Folder);
         string path = Path.Combine(Folder, IndexName);
-        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(Installed));
+        string json;
+        lock (IndexGate) json = JsonSerializer.Serialize(Installed);
+        File.WriteAllText(path + ".tmp", json);
         File.Move(path + ".tmp", path, overwrite: true);
     }
 
@@ -152,13 +179,17 @@ internal static class CarModels
 
     public static bool HasLocal(string key) => Installed.ContainsKey(key) || IsBuiltInRoom(key);
 
-    private const string RoomResource = "livrea-room";
+    public static bool IsDownloaded(string key) => Installed.ContainsKey(key);
+
+    private const string RoomResource = "graphica-room";
     private static byte[]? _room;
 
     private static List<CarModelEntry> WithoutBuiltIn(List<CarModelEntry> list) => list.Where(e => !IsBuiltInRoom(e.Key)).ToList();
 
     private static bool IsBuiltInRoom(string key) =>
         key.Equals(ShowroomKey, StringComparison.OrdinalIgnoreCase) && Key is not null && System.Reflection.Assembly.GetEntryAssembly()?.GetManifestResourceInfo(RoomResource) is not null;
+
+    public static void ReleaseRoom() => _room = null;
 
     private static byte[]? BuiltInRoom()
     {
@@ -215,6 +246,14 @@ internal static class CarModels
         return _refresh;
     }
 
+    public static Task RefreshKeepingCachedAsync(bool demo)
+    {
+        if (demo || !Supported) return RefreshAsync(demo);
+        if (Catalog.Count == 0 && Cached() is { } cached) Catalog = WithoutBuiltIn(cached);
+        var refresh = RefreshAsync(demo);
+        return Catalog.Count > 0 ? Task.CompletedTask : refresh;
+    }
+
     private static async Task LoadCatalogAsync(bool demo)
     {
         if (Catalog.Count == 0 && Cached() is { } cached) Catalog = WithoutBuiltIn(cached);
@@ -222,7 +261,7 @@ internal static class CarModels
         {
             string json = await UpdateService.Http.GetStringAsync(BaseUrl + CarModelManifest.FileName);
             string signature = await UpdateService.Http.GetStringAsync(BaseUrl + CarModelManifest.FileName + ".sig");
-            if (!CarModelManifest.Trusted(json, signature)) throw new InvalidOperationException("The car model list isn't signed with Livrea's release key.");
+            if (!CarModelManifest.Trusted(json, signature)) throw new InvalidOperationException("The car model list isn't signed with Graphica's release key.");
             Catalog = WithoutBuiltIn(CarModelManifest.Parse(json));
             CatalogError = null;
             if (!demo)
@@ -259,18 +298,52 @@ internal static class CarModels
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 
-    public static async Task DownloadAsync(string key, bool demo)
+    private static readonly Dictionary<string, Task> _running = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, CancellationTokenSource> _stops = new(StringComparer.OrdinalIgnoreCase);
+    private static bool _batchStopped;
+
+    public static bool AnyDownloading => _progress.Count > 0;
+
+    public static void Stop(string key)
     {
-        if (demo) throw new InvalidOperationException("Downloading 3D car models is off in demo mode.");
+        lock (_running) if (_stops.TryGetValue(key, out var stop)) stop.Cancel();
+    }
+
+    public static void StopAll()
+    {
+        if (Batch is not null) _batchStopped = true;
+        lock (_running) foreach (var stop in _stops.Values) stop.Cancel();
+    }
+
+    public static Task DownloadAsync(string key, bool demo)
+    {
+        if (demo) return Task.FromException(new InvalidOperationException("Downloading 3D car models is off in demo mode."));
+        lock (_running)
+        {
+            if (_running.TryGetValue(key, out var running)) return running;
+            var task = DownloadOnceAsync(key);
+            if (!task.IsCompleted)
+            {
+                _running[key] = task;
+                task.ContinueWith(_ => { lock (_running) _running.Remove(key); }, TaskScheduler.Default);
+            }
+            return task;
+        }
+    }
+
+    private static async Task DownloadOnceAsync(string key)
+    {
         if (_progress.ContainsKey(key)) return;
         if (Find(key) is not { } entry) throw new InvalidOperationException("There's no 3D model for this car yet.");
         string download = PackPath(key) + ".download";
+        using var stop = new CancellationTokenSource();
+        lock (_running) _stops[key] = stop;
         _progress[key] = (0, entry.Size);
         Changed?.Invoke();
         try
         {
             Directory.CreateDirectory(Folder);
-            using (var response = await UpdateService.Http.GetAsync(BaseUrl + entry.File, HttpCompletionOption.ResponseHeadersRead))
+            using (var response = await UpdateService.Http.GetAsync(BaseUrl + entry.File, HttpCompletionOption.ResponseHeadersRead, stop.Token))
             {
                 response.EnsureSuccessStatusCode();
                 long total = response.Content.Headers.ContentLength ?? entry.Size;
@@ -279,7 +352,8 @@ internal static class CarModels
                 var buffer = new byte[81920];
                 long done = 0, shown = 0;
                 int read;
-                using var stall = new CancellationTokenSource(UpdateService.StallTimeout);
+                using var stall = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                stall.CancelAfter(UpdateService.StallTimeout);
                 while ((read = await UpdateService.ReadOrStall(source, buffer, stall)) > 0)
                 {
                     stall.CancelAfter(UpdateService.StallTimeout);
@@ -295,18 +369,20 @@ internal static class CarModels
             await using (var check = File.OpenRead(download))
                 hash = Convert.ToHexString(await SHA256.HashDataAsync(check)).ToLowerInvariant();
             if (!hash.Equals(entry.Sha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("The download didn't match the car model list, so it wasn't kept.");
+                throw new InvalidOperationException("The download didn't match the car model list, so it wasn't kept. Try again.");
             File.Move(download, PackPath(key), overwrite: true);
-            Installed[key] = hash;
+            lock (IndexGate) Installed[key] = hash;
             SaveIndex();
         }
-        catch
+        catch (Exception failure)
         {
             try { File.Delete(download); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            if (stop.IsCancellationRequested && failure is not DownloadStoppedException) throw new DownloadStoppedException();
             throw;
         }
         finally
         {
+            lock (_running) _stops.Remove(key);
             _progress.Remove(key);
             Changed?.Invoke();
         }
@@ -321,17 +397,22 @@ internal static class CarModels
         if (Batch is not null) return (0, null, null);
         var queue = keys.Where(Missing).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (queue.Count == 0) return (0, null, null);
-        int done = 0;
+        int done = 0, tried = 0;
+        _batchStopped = false;
         try
         {
             foreach (var key in queue)
             {
-                Batch = (done + 1, queue.Count);
+                if (_batchStopped) break;
+                Batch = (++tried, queue.Count);
                 Changed?.Invoke();
                 try
                 {
                     await DownloadAsync(key, demo);
                     done++;
+                }
+                catch (DownloadStoppedException)
+                {
                 }
                 catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException or InvalidOperationException)
                 {
@@ -342,6 +423,7 @@ internal static class CarModels
         }
         finally
         {
+            _batchStopped = false;
             Batch = null;
             Changed?.Invoke();
         }
@@ -351,17 +433,42 @@ internal static class CarModels
     {
         if (_progress.ContainsKey(key)) return;
         File.Delete(PackPath(key));
-        Installed.Remove(key);
+        lock (IndexGate) Installed.Remove(key);
         SaveIndex();
         Changed?.Invoke();
     }
 
     public static byte[]? Read(string key)
     {
-        if (_projectFiles is not null) return _projectFiles.TryGetValue(key, out var path) && File.Exists(path) ? File.ReadAllBytes(path) : null;
+        if (_projectFiles is not null)
+        {
+            if (!_projectFiles.TryGetValue(key, out var path) || !File.Exists(path)) return null;
+            byte[] bytes = File.ReadAllBytes(path);
+            return path.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) && ProjectModels() is { } models ? CarPartTags.WithTags(bytes, CarPartTags.PathFor(models, key), markStale: true, out _) : bytes;
+        }
         if (IsBuiltInRoom(key)) return BuiltInRoom();
-        if (Key is not { } secret || !CarModelPack.IsKey(key) || !Installed.ContainsKey(key)) return null;
+        bool installed;
+        lock (IndexGate) installed = Installed.ContainsKey(key);
+        if (Key is not { } secret || !CarModelPack.IsKey(key) || !installed) return null;
         return CarModelPack.Open(File.ReadAllBytes(PackPath(key)), secret);
+    }
+
+    public static bool CanTag => _projectFiles is not null;
+
+    public static void SaveTags(string key, JsonElement parts)
+    {
+        if (_projectFiles is null || ProjectModels() is not { } models || !_projectFiles.TryGetValue(key, out var glb) || !glb.EndsWith(".glb", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Part tags can only be saved for the project's own models.");
+        string path = CarPartTags.PathFor(models, key);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var list = CarPartTags.Parse(parts);
+        if (list.Count == 0)
+        {
+            if (File.Exists(path)) File.Delete(path);
+            return;
+        }
+        File.WriteAllText(path + ".tmp", CarPartTags.WriteFile(CarModelPack.Hash(File.ReadAllBytes(glb)), list), new UTF8Encoding(false));
+        File.Move(path + ".tmp", path, overwrite: true);
     }
 
     public static int PackFolder(string source, string output, TextWriter log)
@@ -403,7 +510,14 @@ internal static class CarModels
             string stampPath = Path.Combine(output, "stamps", Path.ChangeExtension(file, ".sha256"));
             Directory.CreateDirectory(Path.GetDirectoryName(stampPath)!);
             var model = new FileInfo(glb);
-            string sizeAndDate = $"{model.Length} {model.LastWriteTimeUtc.Ticks}";
+            string tagsPath = CarPartTags.PathFor(source, key);
+            var tags = new FileInfo(tagsPath);
+            string bakePath = CarModelBake.PathFor(source, key);
+            var baked = new FileInfo(bakePath);
+            var compressed = new FileInfo(CarModelTextures.PathFor(source, key));
+            string sizeAndDate = $"{model.Length} {model.LastWriteTimeUtc.Ticks}" + (tags.Exists ? $" {tags.Length} {tags.LastWriteTimeUtc.Ticks}" : "")
+                + (baked.Exists ? $" bake {baked.Length} {baked.LastWriteTimeUtc.Ticks}" : "")
+                + (compressed.Exists ? $" textures {compressed.Length} {compressed.LastWriteTimeUtc.Ticks}" : "");
             string[] stamp = File.Exists(stampPath) ? File.ReadAllText(stampPath).Trim().Split(' ', 2) : [];
             bool packedBefore = before is not null && File.Exists(target);
             if (packedBefore && stamp.Length == 2 && stamp[1] == sizeAndDate)
@@ -413,6 +527,16 @@ internal static class CarModels
                 continue;
             }
             byte[] bytes = File.ReadAllBytes(glb);
+            if (glb.EndsWith(".glb", StringComparison.OrdinalIgnoreCase))
+            {
+                string modelHash = CarModelPack.Hash(bytes);
+                bytes = CarPartTags.WithTags(bytes, tagsPath, markStale: false, out string? note);
+                if (note is not null) log.WriteLine($"{key}: {note}");
+                bytes = CarModelBake.WithBake(bytes, modelHash, bakePath, out string? bakeNote);
+                if (bakeNote is not null) log.WriteLine($"{key}: {bakeNote}");
+                bytes = CarModelTextures.WithCompressed(bytes, modelHash, source, key, out string? textureNote);
+                if (textureNote is not null) log.WriteLine($"{key}: {textureNote}");
+            }
             string sourceHash = CarModelPack.Hash(bytes);
             if (packedBefore && stamp.Length > 0 && stamp[0] == sourceHash)
             {
@@ -434,6 +558,7 @@ internal static class CarModels
     }
 
     public const string VariantFolder = "variants", LabelFile = "names.txt", SceneFolder = "showroom-source";
+
 
     private static string? SceneSource(string models)
     {

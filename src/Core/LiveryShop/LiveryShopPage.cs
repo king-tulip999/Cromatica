@@ -14,6 +14,7 @@ using Core.Controls;
 using Core.Processes;
 using Core.Services;
 using Core.SimRacing;
+using Core.SimRacing.IracingFiles;
 using Core.SimRacing.Setups;
 using Core.Theme;
 using Core.Views;
@@ -21,11 +22,11 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
 namespace Core.LiveryShop;
-internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWidthPage
+internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWidthPage, IFlushOnQuit, IConfirmQuit
 {
     private const string Host = "liveryshop.velocita";
-    private const string ModelHost = "models.livrea";
-    private const string PaintHost = "paints.livrea";
+    private const string ModelHost = "models.graphica";
+    private const string PaintHost = "paints.graphica";
 
     private readonly Grid _root = new();
     private readonly Grid _editor = new();
@@ -49,7 +50,7 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         _app = app;
         _status = new TextBlock
         {
-            Text = "Opening Livery Shop…",
+            Text = "Opening Graphica…",
             FontSize = 15,
             TextWrapping = TextWrapping.Wrap,
             TextAlignment = TextAlignment.Center,
@@ -87,7 +88,7 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
             return Add(button, id);
         }
         Tool("New design", "newB");
-        Tool("Versions", "verB");
+        Tool("My designs", "verB");
         _undo = IconTool("I.Undo", "Undo (Ctrl+Z)", "undo");
         _redo = IconTool("I.Redo", "Redo (Ctrl+Y)", "redo");
         _undo.IsEnabled = _redo.IsEnabled = false;
@@ -103,6 +104,8 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         Unloaded += async (_, _) =>
         {
             await Task.Delay(SuspendAfter);
+            if (IsLoaded) return;
+            await FlushAsync();
             if (!IsLoaded) Close();
         };
     }
@@ -121,7 +124,55 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
 
     public void OnHidden() => Park();
 
-    private static readonly TimeSpan SuspendAfter = TimeSpan.FromSeconds(2), CloseAfter = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan SuspendAfter = TimeSpan.FromSeconds(2), CloseAfter = TimeSpan.FromMinutes(3), FlushLimit = TimeSpan.FromSeconds(3);
+
+    public async Task FlushAsync()
+    {
+        if (_web?.CoreWebView2 is not { } core) return;
+        try
+        {
+            if (_suspended) { _suspended = false; core.Resume(); }
+            var call = core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", "{\"expression\":\"window.graphicaFlush ? window.graphicaFlush() : true\",\"awaitPromise\":true}");
+            _ = call.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            await Task.WhenAny(call, Task.Delay(FlushLimit));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException) { }
+    }
+    public async Task<bool> ConfirmQuitAsync()
+    {
+        if (_app.Config.Ui.DesignQuitAskOff || _web?.CoreWebView2 is not { } core || Window.GetWindow(this) is not MainWindow window || !window.IsVisible) return true;
+        try
+        {
+            if (_suspended) { _suspended = false; core.Resume(); }
+            if (await core.ExecuteScriptAsync("window.graphicaChanged ? window.graphicaChanged() : false") != "true") return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException) { return true; }
+        int choice = 0;
+        var card = window.DialogCard("Keep this session's changes?",
+            $"{AppIdentity.Name} saves your design as you work, so it opens exactly like this next time, and Undo still works after reopening. Nothing is sent to iRacing until you save there.", out var buttons, width: 480);
+        var never = new Button { Content = "Don't ask again", Margin = Ui.AfterButton, ToolTip = "Always keep the design when quitting" };
+        var cancel = new Button { Content = "Cancel", Margin = Ui.AfterButton, IsCancel = true };
+        var revert = new Button { Content = "Undo this session's changes", Style = (Style)window.FindResource("GhostButton"), Margin = Ui.AfterButton, ToolTip = "Goes back to the design as it was when you opened " + AppIdentity.Name };
+        var keep = new Button { Content = "Keep and quit", Style = (Style)window.FindResource("PrimaryButton"), IsDefault = true };
+        never.Click += (_, _) => { _app.Config.Ui.DesignQuitAskOff = true; _app.Save(); choice = 1; window.CloseModal(true); };
+        cancel.Click += (_, _) => window.CloseModal(false);
+        revert.Click += (_, _) => { choice = 2; window.CloseModal(true); };
+        keep.Click += (_, _) => { choice = 1; window.CloseModal(true); };
+        buttons.Children.Add(never);
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(revert);
+        buttons.Children.Add(keep);
+        var shown = window.ShowModal(card);
+        keep.Focus();
+        await shown;
+        if (choice == 2)
+        {
+            try { await core.ExecuteScriptAsync("window.graphicaRevert && window.graphicaRevert()"); }
+            catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException) { }
+        }
+        return choice != 0;
+    }
+
     private DispatcherTimer? _park;
     private DateTime _hiddenSince;
     private bool _suspended;
@@ -146,11 +197,14 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         var hidden = DateTime.UtcNow - _hiddenSince;
         if (hidden >= CloseAfter)
         {
-            Close();
+            await FlushAsync();
+            if (!IsVisible) Close();
             return;
         }
         if (!_suspended)
         {
+            await FlushAsync();
+            if (IsVisible || _web?.CoreWebView2 is null) return;
             try { _suspended = await core.TrySuspendAsync(); }
             catch (Exception ex) when (ex is InvalidOperationException or COMException) { }
         }
@@ -172,6 +226,11 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
     {
         StopGuards();
         CarModels.Progress -= OnModelProgress;
+        CarModels.ReleaseRoom();
+        ReleaseModelBuffer();
+        _renderStop.Cancel();
+        _renderStop.Dispose();
+        _renderStop = new CancellationTokenSource();
         _park?.Stop();
         ThemeManager.Changed -= OnThemeChanged;
         _host.Child = null;
@@ -180,7 +239,7 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         _suspended = false;
         _started = false;
         _undo.IsEnabled = _redo.IsEnabled = false;
-        _status.Text = "Opening Livery Shop…";
+        _status.Text = "Opening Graphica…";
         _status.Visibility = Visibility.Visible;
     }
 
@@ -199,6 +258,7 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
             string root = Root;
             var (site, stamp) = await Task.Run(() => WriteSite(root));
             var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(root, "webview"));
+            _environment = environment;
             var web = new WebView2CompositionControl { Visibility = Visibility.Hidden, DefaultBackgroundColor = System.Drawing.Color.Transparent };
             _host.Child = web;
             _web = web;
@@ -229,19 +289,30 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
             core.WebResourceRequested += (_, e) => ServeModel(environment, e);
             core.AddWebResourceRequestedFilter($"https://{PaintHost}/*", CoreWebView2WebResourceContext.All);
             core.WebResourceRequested += (_, e) => ServePaint(environment, e);
-            CarModels.Progress += OnModelProgress;
             await core.AddScriptToExecuteOnDocumentCreatedAsync(ThemeScript());
             if (!ReferenceEquals(_web, web)) return;
+            if (TaggerScript() is { } tagger)
+            {
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(tagger);
+                if (!ReferenceEquals(_web, web)) return;
+            }
             ThemeManager.Changed += OnThemeChanged;
+            CarModels.Progress += OnModelProgress;
             core.WebMessageReceived += OnMessage;
             core.NewWindowRequested += (_, e) => { e.Handled = true; OpenOutside(e.Uri); };
             if (_demo) core.DownloadStarting += (_, e) => e.Cancel = true;
+            core.PermissionRequested += (_, e) =>
+            {
+                if (e.PermissionKind == Microsoft.Web.WebView2.Core.CoreWebView2PermissionKind.MultipleAutomaticDownloads)
+                    e.State = Microsoft.Web.WebView2.Core.CoreWebView2PermissionState.Allow;
+            };
             core.NavigationStarting += (_, e) =>
             {
                 if (IsOwn(e.Uri)) return;
                 e.Cancel = true;
                 OpenOutside(e.Uri);
             };
+            core.ProcessFailed += (_, e) => OnProcessFailed(web, e.ProcessFailedKind, e.ExitCode);
             StartGuards();
             core.NavigationCompleted += (_, _) =>
             {
@@ -254,13 +325,67 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         catch (ObjectDisposedException) { }
         catch (WebView2RuntimeNotFoundException)
         {
-            Fail("Livery Shop needs Microsoft Edge WebView2. It comes with Windows 11; on Windows 10, install the WebView2 Runtime from Microsoft, then open this page again.");
+            Fail("Graphica needs Microsoft Edge WebView2. It comes with Windows 11; on Windows 10, install the WebView2 Runtime from Microsoft, then open this page again.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or COMException or ArgumentException)
         {
             App.LogError(ex);
-            Fail("Livery Shop couldn't start: " + ex.Message);
+            Fail("Graphica's editor couldn't start: " + ex.Message + " Restart Graphica and try again.");
         }
+    }
+
+    private static readonly TimeSpan ReloadWindow = TimeSpan.FromMinutes(1);
+    private const int ReloadLimit = 3;
+    private readonly Queue<DateTime> _reloads = new();
+
+    private void OnProcessFailed(WebView2CompositionControl web, CoreWebView2ProcessFailedKind kind, int exitCode)
+    {
+        if (!ReferenceEquals(_web, web)) return;
+        bool restart = kind == CoreWebView2ProcessFailedKind.BrowserProcessExited;
+        if (!restart && kind != CoreWebView2ProcessFailedKind.RenderProcessExited) return;
+        App.LogError(new InvalidOperationException($"The editor's {(restart ? "browser" : "page")} process stopped (exit code {exitCode})."));
+        if (!TakeReload()) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!ReferenceEquals(_web, web)) return;
+            if (restart)
+            {
+                Close();
+                if (!IsVisible) return;
+                _started = true;
+                _ = StartAsync();
+                return;
+            }
+            _suspended = false;
+            try { web.CoreWebView2?.Reload(); }
+            catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException) { }
+        });
+    }
+
+    private bool TakeReload()
+    {
+        var now = DateTime.UtcNow;
+        while (_reloads.Count > 0 && now - _reloads.Peek() > ReloadWindow) _reloads.Dequeue();
+        if (_reloads.Count >= ReloadLimit) return false;
+        _reloads.Enqueue(now);
+        return true;
+    }
+
+    private CoreWebView2Environment? _environment;
+
+    private async Task RestartForGraphicsAsync()
+    {
+        if (_web is null || !TakeReload()) return;
+        App.LogError(new InvalidOperationException("The 3D view's graphics stayed lost, so the editor was restarted."));
+        var exited = new TaskCompletionSource();
+        var environment = _environment;
+        if (environment is not null) environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
+        else exited.TrySetResult();
+        Close();
+        await Task.WhenAny(exited.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        if (!IsVisible || _web is not null) return;
+        _started = true;
+        await StartAsync();
     }
 
     private void Press(string id)
@@ -277,19 +402,24 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
     {
         var css = new System.Text.StringBuilder(":root{color-scheme:dark;");
         foreach (var (name, key) in new[] { ("bg", "Bg"), ("panel", "Surface"), ("ink", "Text"), ("mute", "TextMuted"), ("line", "InputEdge"),
-                     ("accent", "Accent"), ("accent-ink", "OnAccent"), ("sel", "AccentSoft"), ("edge", "InputEdge"), ("edge-hover", "InputEdgeHover") })
+                     ("accent", "Accent"), ("accent-ink", "OnAccent"), ("danger", "Danger"), ("sel", "AccentSoft"), ("edge", "InputEdge"), ("edge-hover", "InputEdgeHover"),
+                     ("raised", "TileRaised"), ("heading", "Heading"), ("focus", "FocusEdge"), ("rule", "Line"), ("hover", "Hover"), ("accent-text", "AccentText") })
             if (Application.Current.TryFindResource(key) is SolidColorBrush brush)
                 css.Append(CultureInfo.InvariantCulture, $"--{name}:rgba({brush.Color.R},{brush.Color.G},{brush.Color.B},{brush.Color.A / 255.0 * brush.Opacity:0.###});");
+        if (Application.Current.TryFindResource("Surface") is SolidColorBrush surface)
+            css.Append(CultureInfo.InvariantCulture, $"--panel-solid:rgb({surface.Color.R},{surface.Color.G},{surface.Color.B});");
         css.Append('}');
         css.Append("@font-face{font-family:AppUi;src:url(fonts/Saira-Regular.ttf)}@font-face{font-family:AppUi;font-weight:600;src:url(fonts/Saira-SemiBold.ttf)}@font-face{font-family:AppUi;font-weight:700 900;src:url(fonts/Saira-Bold.ttf)}@font-face{font-family:AppRace;font-weight:700;src:url(fonts/SairaCondensed-Bold.ttf)}@font-face{font-family:AppRace;font-weight:800 900;src:url(fonts/SairaCondensed-ExtraBold.ttf)}");
         css.Append("html{background:transparent!important}body{background:transparent!important;font-family:AppUi,system-ui,sans-serif}header{display:none!important}.app{grid-template-rows:minmax(0,1fr)!important}");
         css.Append(ScrollBarCss());
+        css.Append(".modal:not(.v3blendM){background:" + CssColor("Dim") + "!important}");
         css.Append("h2,.modal h1{font-family:AppRace,sans-serif!important}");
+        css.Append(".toast{background:var(--panel-solid)!important;color:var(--ink)!important;border:1px solid var(--edge);box-shadow:0 6px 24px rgba(0,0,0,.5);font-weight:500!important}");
         css.Append("body{font-size:13px!important}h2{font-size:15px!important;margin-bottom:6px!important}.main{grid-template-columns:250px minmax(0,1fr) 250px!important}aside{padding:10px!important;gap:12px!important;overflow-x:hidden}.tabs{margin:-10px -10px 0!important;top:-10px!important;padding:6px 10px 0!important}aside.r{--pad:10px!important}.tl .btn.mini{min-height:20px!important;padding:0 7px!important;font-size:11.5px!important}");
         css.Append(".btn,.hud .btn,.adds .btn{display:inline-flex;align-items:center;justify-content:center;min-height:28px!important;padding:0 10px!important;font-size:12.5px!important}.adds .btn{justify-content:flex-start}.adds svg{width:14px!important;height:14px!important}.ico{width:26px!important;height:26px!important}.zoom{line-height:28px!important;font-size:12.5px}");
-        css.Append(".f label{font-size:12px!important}.f input[type=text],.f input[type=number],.f select,.f input[type=color]{min-height:28px!important;height:28px;font-size:13px!important}.chk{min-height:28px!important}.ro{min-height:28px!important;font-size:13px!important}");
+        css.Append(".f label{font-size:12px!important}.f input[type=text],.f input[type=number],.f select,.f input[type=color],.f .fontBtn{min-height:28px!important;height:28px;font-size:13px!important}.chk{min-height:28px!important}.ro{min-height:28px!important;font-size:13px!important}.stFind{min-height:28px!important;font-size:13px!important;border-color:var(--edge)!important}");
         css.Append(".tabs button{min-height:34px!important;font-size:13px}.team input{height:28px!important}.chip{width:24px!important;height:24px!important}.layers li canvas{width:26px!important;height:26px!important}.note,.empty{font-size:12px!important}");
-        css.Append(".main{gap:8px;background:transparent;padding:0 2px 2px 1px}aside,.stage{border:1px solid var(--edge);border-radius:8px;background:var(--panel)}aside.l,aside.r{border:1px solid var(--edge)}.modal .card,.cmenu,.qbar{backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}.stage{background:var(--panel)!important}html,body,.app,.main{overflow:hidden!important}.modal .card,.cmenu,.qbar,.pv{background:var(--panel)!important}");
+        css.Append(".main{gap:8px;background:transparent;padding:0 2px 2px 1px}aside,.stage{border:1px solid var(--edge);border-radius:8px;background:var(--panel)}aside.l,aside.r{border:1px solid var(--edge)}.modal .card,.cmenu,.qbar{backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}.stage{background:var(--panel)!important}html,body,.app,.main{overflow:hidden!important}.modal .card,.cmenu,.qbar,.pv{background:var(--panel-solid)!important}");
         css.Append(".btn{min-height:28px;border-radius:8px;border-color:var(--edge);background:transparent}.btn:hover{border-color:var(--edge-hover)}.btn.primary{background:var(--accent);border-color:var(--accent)}.btn[aria-pressed=true],.tools .btn[aria-pressed=true],.hud .btn[aria-pressed=true]{background:var(--sel);border-color:var(--accent);color:var(--ink)}");
         return "(()=>{const put=()=>{let s=document.getElementById('app-theme');if(!s){s=document.createElement('style');s.id='app-theme';(document.head||document.documentElement).appendChild(s);}"
             + "s.textContent=" + JsonSerializer.Serialize(css.ToString()) + ";if(s.nextSibling)s.parentNode.appendChild(s);};"
@@ -357,20 +487,80 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
 
     private static object ListVersions(int? id)
     {
-        var list = new List<JsonElement>();
+        var list = new List<Dictionary<string, JsonElement>>();
+        var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (Directory.Exists(VersionsFolder))
             foreach (string file in Directory.EnumerateFiles(VersionsFolder, "*.json"))
             {
+                present.Add(file);
                 try
                 {
-                    using var parsed = JsonDocument.Parse(File.ReadAllBytes(file));
-                    if (parsed.RootElement.ValueKind == JsonValueKind.Object && parsed.RootElement.TryGetProperty("data", out _))
-                        list.Add(parsed.RootElement.Clone());
+                    if (VersionSummaryOf(file) is { } summary) list.Add(summary);
                 }
-                catch (JsonException) { }
+                catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { }
             }
-        list.Sort((a, b) => VersionId(b).CompareTo(VersionId(a)));
+        lock (VersionSummaries)
+            foreach (string gone in VersionSummaries.Keys.Where(k => !present.Contains(k)).ToList())
+                VersionSummaries.Remove(gone);
+        list.Sort((a, b) => SummaryId(b).CompareTo(SummaryId(a)));
         return new { id, list };
+    }
+
+    private sealed record KnownVersion(long Length, DateTime WrittenUtc, Dictionary<string, JsonElement>? Summary);
+
+    private static readonly Dictionary<string, KnownVersion> VersionSummaries = new(StringComparer.OrdinalIgnoreCase);
+
+    private static Dictionary<string, JsonElement>? VersionSummaryOf(string file)
+    {
+        var info = new FileInfo(file);
+        lock (VersionSummaries)
+            if (VersionSummaries.TryGetValue(file, out var known) && known.Length == info.Length && known.WrittenUtc == info.LastWriteTimeUtc)
+                return known.Summary;
+        var summary = VersionSummary(File.ReadAllBytes(file));
+        lock (VersionSummaries) VersionSummaries[file] = new KnownVersion(info.Length, info.LastWriteTimeUtc, summary);
+        return summary;
+    }
+
+    internal static Dictionary<string, JsonElement>? VersionSummary(ReadOnlySpan<byte> json)
+    {
+        var reader = new Utf8JsonReader(json);
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) return null;
+        var summary = new Dictionary<string, JsonElement>();
+        bool hasData = false;
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            string name = reader.GetString() ?? "";
+            if (name == "data")
+            {
+                hasData = true;
+                reader.Skip();
+                continue;
+            }
+            summary[name] = JsonElement.ParseValue(ref reader);
+        }
+        return hasData ? summary : null;
+    }
+
+    private static double SummaryId(Dictionary<string, JsonElement> summary) =>
+        summary.TryGetValue("id", out var value) && value.TryGetDouble(out double number) ? number : 0;
+
+    private static string ReadVersion(JsonElement message, int? id)
+    {
+        string? file = message.TryGetProperty("vid", out var raw) && raw.TryGetDouble(out double versionId) ? VersionFileOf(versionId) : null;
+        if (file is null) return JsonSerializer.Serialize(new { id, error = "That design is gone. It may have been deleted in File Explorer." });
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(file);
+            var reader = new Utf8JsonReader(bytes);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) throw new JsonException("Not a version file.");
+            reader.Skip();
+            if (reader.Read()) throw new JsonException("Text after the version.");
+            return "{\"id\":" + JsonSerializer.Serialize(id) + ",\"version\":" + System.Text.Encoding.UTF8.GetString(bytes) + "}";
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return JsonSerializer.Serialize(new { id, error = "That design could not be read." });
+        }
     }
 
     private static double VersionId(JsonElement version) =>
@@ -385,23 +575,44 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         return $"{(safe.Length == 0 ? "Version" : safe)} ({VersionId(version).ToString("0", CultureInfo.InvariantCulture)}).json";
     }
 
+    private static readonly object VersionGate = new();
+
+    private static string? VersionFileOf(double versionId)
+    {
+        string suffix = $" ({versionId.ToString("0", CultureInfo.InvariantCulture)}).json";
+        return Directory.Exists(VersionsFolder)
+            ? Directory.EnumerateFiles(VersionsFolder, "*.json").FirstOrDefault(f => f.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && OwnVersionName.IsMatch(Path.GetFileName(f)))
+            : null;
+    }
+
     private static object SetVersions(JsonElement message, int? id)
     {
-        if (!message.TryGetProperty("list", out var list) || list.ValueKind != JsonValueKind.Array) throw new ArgumentException("No versions were sent.");
-        Directory.CreateDirectory(VersionsFolder);
-        var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var version in list.EnumerateArray())
+        bool hasList = message.TryGetProperty("list", out var list) && list.ValueKind == JsonValueKind.Array;
+        bool hasRemove = message.TryGetProperty("remove", out var remove) && remove.ValueKind == JsonValueKind.Array;
+        if (!hasList && !hasRemove) throw new ArgumentException("No versions were sent.");
+        lock (VersionGate)
         {
-            if (version.ValueKind != JsonValueKind.Object) continue;
-            string path = Path.Combine(VersionsFolder, VersionFile(version));
-            keep.Add(path);
-            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(version.GetRawText());
-            if (File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes)) continue;
-            File.WriteAllBytes(path + ".tmp", bytes);
-            File.Move(path + ".tmp", path, overwrite: true);
+            Directory.CreateDirectory(VersionsFolder);
+            if (hasList)
+                foreach (var version in list.EnumerateArray())
+                {
+                    if (version.ValueKind != JsonValueKind.Object) continue;
+                    string path = Path.GetFullPath(Path.Combine(VersionsFolder, VersionFile(version)));
+                    string? old = VersionFileOf(VersionId(version));
+                    byte[] bytes = System.Text.Encoding.UTF8.GetBytes(version.GetRawText());
+                    if (File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes)) continue;
+                    File.WriteAllBytes(path + ".tmp", bytes);
+                    File.Move(path + ".tmp", path, overwrite: true);
+                    if (old != null && !string.Equals(Path.GetFullPath(old), path, StringComparison.OrdinalIgnoreCase)) File.Delete(old);
+                }
+            if (hasRemove)
+            {
+                var gone = new List<string>();
+                foreach (var item in remove.EnumerateArray())
+                    if (item.TryGetDouble(out double versionId) && VersionFileOf(versionId) is { } file) gone.Add(file);
+                if (gone.Count > 0) RecycleBin.Send(gone);
+            }
         }
-        foreach (string file in Directory.EnumerateFiles(VersionsFolder, "*.json"))
-            if (!keep.Contains(Path.GetFullPath(file)) && OwnVersionName.IsMatch(Path.GetFileName(file))) File.Delete(file);
         return new { id };
     }
 
@@ -446,7 +657,7 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
             File.WriteAllBytes(path + ".tmp", bytes);
             File.Move(path + ".tmp", path, overwrite: true);
         }
-        if (!File.Exists(Path.Combine(site, "index.html"))) throw new InvalidOperationException("Livery Shop's page is missing from this build.");
+        if (!File.Exists(Path.Combine(site, "index.html"))) throw new InvalidOperationException("The editor is missing from this build of Graphica. Download Graphica again.");
         string fonts = Path.Combine(site, "fonts");
         Directory.CreateDirectory(fonts);
         foreach (var font in new[] { "Saira/Saira-Regular.ttf", "Saira/Saira-SemiBold.ttf", "Saira/Saira-Bold.ttf", "Saira/Condensed/SairaCondensed-Bold.ttf", "Saira/Condensed/SairaCondensed-ExtraBold.ttf" })
@@ -455,9 +666,10 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
             if (File.Exists(target)) continue;
             var info = Application.GetResourceStream(new Uri($"pack://application:,,,/Core;component/Assets/Fonts/{font}"));
             if (info is null) continue;
-            using var source = info.Stream;
-            using var file = File.Create(target);
-            source.CopyTo(file);
+            using (var source = info.Stream)
+            using (var file = File.Create(target + ".tmp"))
+                source.CopyTo(file);
+            File.Move(target + ".tmp", target, overwrite: true);
         }
         return (site, Convert.ToHexString(hash.GetHashAndReset()));
     }
@@ -473,6 +685,11 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         catch (JsonException) { return; }
         if (message.ValueKind != JsonValueKind.Object) return;
         int? id = message.TryGetProperty("id", out var raw) && raw.TryGetInt32(out var n) ? n : null;
+        var origin = sender as CoreWebView2;
+        void Post(object payload)
+        {
+            if (origin is not null && ReferenceEquals(_web?.CoreWebView2, origin)) origin.PostWebMessageAsJson(JsonSerializer.Serialize(payload));
+        }
         try
         {
             switch (Text(message, "type"))
@@ -483,6 +700,10 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
                     break;
                 case "versions" when !_demo:
                     Post(await Task.Run(() => ListVersions(id)));
+                    break;
+                case "version" when !_demo:
+                    string json = await Task.Run(() => ReadVersion(message, id));
+                    if (origin is not null && ReferenceEquals(_web?.CoreWebView2, origin)) origin.PostWebMessageAsJson(json);
                     break;
                 case "versions-set" when !_demo:
                     Post(await Task.Run(() => SetVersions(message, id)));
@@ -500,6 +721,9 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
                 case "save":
                     Post(await SaveAsync(message, id));
                     break;
+                case "ids":
+                    Post(new { id, list = (await Task.Run(IracingPaint.Identities)).Select(x => new { id = x.Id, team = x.Team, name = x.Name }).ToList() });
+                    break;
                 case "paints":
                     Post(await PaintsAsync(message, id));
                     break;
@@ -512,8 +736,23 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
                 case "models":
                     Post(await ModelsAsync(id));
                     break;
+                case "model-cars":
+                    Post(new { id, cars = CarModels.LocalKeys.Select(k => CarModelPack.Split(k).Car).Distinct(StringComparer.OrdinalIgnoreCase).ToList() });
+                    break;
                 case "model-get":
                     Post(await ModelGetAsync(message, id));
+                    break;
+                case "model-stop":
+                    if (Text(message, "car") is { } stopKey) CarModels.Stop(stopKey);
+                    break;
+                case "model-update":
+                    Post(await ModelUpdateAsync(message, id));
+                    break;
+                case "model-bytes":
+                    await ModelBytesAsync(message, id, origin);
+                    break;
+                case "model-bytes-done":
+                    ReleaseModelBuffer();
                     break;
                 case "perf":
                     ViewStats.Save(message, _demo);
@@ -524,22 +763,72 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
                 case "blender-render":
                     Post(await BlenderRenderAsync(message, id));
                     break;
-                case "save-picture" when _demo:
-                    Post(new { id, error = "Saving is off in demo mode." });
+                case "blender-picture":
+                    Post(BlenderPicture(message, id));
+                    break;
+                case "tags-save" when Tagging:
+                    {
+                        string key = Text(message, "key") ?? "";
+                        var parts = message.TryGetProperty("parts", out var list) ? list.Clone() : default;
+                        await Task.Run(() => CarModels.SaveTags(key, parts));
+                        Post(new { type = "tags-saved", key });
+                    }
+                    break;
+                case "gpu-stuck":
+                    _ = RestartForGraphicsAsync();
                     break;
                 case "save-picture":
                     Post(await SavePictureAsync(message, id));
+                    break;
+                case "fonts":
+                    Post(new { id, list = (await Task.Run(() => InstalledFonts.All)).Select(f => new { name = f.Name, faces = f.Faces.Select(x => new { w = x.Weight, i = x.Italic }).ToList() }).ToList() });
+                    break;
+                case "font-face":
+                    {
+                        int weight = message.TryGetProperty("w", out var w) && w.TryGetInt32(out int wv) ? wv : 400;
+                        bool italic = message.TryGetProperty("i", out var it) && it.ValueKind == JsonValueKind.True;
+                        var face = await Task.Run(() => InstalledFonts.Read(Text(message, "family") ?? "", weight, italic));
+                        Post(face is { } f ? new { id, data = $"data:{f.Mime};base64,{Convert.ToBase64String(f.Bytes)}" } : (object)new { id, error = "That font isn't on this PC anymore." });
+                    }
+                    break;
+                default:
+                    if (id is not null) Post(new { id, error = _demo ? "This is off in demo mode." : "Graphica can't do that here." });
                     break;
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or FormatException)
         {
             if (ex is IOException or UnauthorizedAccessException) App.LogError(ex);
-            Post(new { id, error = ex.Message });
+            Post(new { id, error = ErrorText(ex) });
+        }
+        catch (OperationCanceledException)
+        {
+            Post(new { id, error = "That took too long and was stopped. Try again." });
+        }
+        catch (Exception ex)
+        {
+            App.LogError(ex);
+            Post(new { id, error = "Something went wrong: " + ex.Message });
         }
     }
 
+    private static string ErrorText(Exception ex) => (ex.HResult & 0xFFFF) is 32 or 33
+        ? "Another program, like iRacing or Trading Paints, has that file open. Wait a moment, then try again."
+        : ex.Message;
+
     private static string? _monkeyScript;
+
+    private static bool Tagging => CarModels.CanTag && Environment.GetCommandLineArgs().Contains("--tag-parts", StringComparer.OrdinalIgnoreCase);
+
+    private static string? TaggerScript() => Tagging ? DevScript("livery-tagger.js") : null;
+
+    private static string? DevScript(string name)
+    {
+        using var stream = typeof(LiveryShopPage).Assembly.GetManifestResourceStream(name);
+        if (stream is null) return null;
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
 
     internal async Task<(string Done, string[] Errors)?> MonkeyStepAsync(int seed)
     {
@@ -557,6 +846,10 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         var root = parsed.RootElement;
         return (Text(root, "done") ?? "?", root.GetProperty("errors").EnumerateArray().Select(e => e.GetString() ?? "").ToArray());
     }
+
+    internal CoreWebView2? MonkeyCore => _web?.CoreWebView2;
+
+    internal string MonkeyState => $"page visible {IsVisible}, web view suspended {_suspended}, park timer {(_park?.IsEnabled == true ? "running" : "stopped")}, web view {(_web is null ? "none" : _web.CoreWebView2 is null ? "starting" : "ready")}";
 
     private void Post(object payload)
     {
@@ -581,7 +874,9 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
             versions = !demo,
             sample = demo,
             demo,
-            cars = cars.Select(c => new { dir = c.Dir, name = c.Name }).ToList(),
+            cars = cars.Select(c => new { dir = c.Dir, name = c.Name, cls = CarClasses.Of(c.Dir) }).ToList(),
+            classes = CarClasses.Order,
+            ramGb = Math.Round(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 1073741824.0, 1),
         };
     }
 
@@ -598,7 +893,7 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
     {
         if (_demo) await CarModels.RefreshAsync(_demo);
         if (!CarModels.Supported) return new { id, list = Array.Empty<object>() };
-        await CarModels.RefreshAsync(_demo);
+        await CarModels.RefreshKeepingCachedAsync(_demo);
         var keys = CarModels.Catalog.Select(e => e.Key).Concat(CarModels.LocalKeys).Distinct(StringComparer.OrdinalIgnoreCase)
             .Where(k => !k.Equals(CarModels.ShowroomKey, StringComparison.OrdinalIgnoreCase) && !k.Equals(BlenderRender.SceneKey, StringComparison.OrdinalIgnoreCase));
         var names = (await Task.Run(IracingPaint.Cars)).GroupBy(c => c.Dir, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().Name, StringComparer.OrdinalIgnoreCase);
@@ -636,11 +931,67 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         string? key = Text(message, "car");
         if (key is null || !CarModelPack.IsKey(key)) return new { id, error = "Pick a car first." };
         try { await CarModels.DownloadAsync(key, _demo); }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (DownloadStoppedException) { return new { id, stopped = true }; }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException)
         {
             return new { id, error = "The 3D model couldn't be downloaded: " + ex.Message };
         }
         return ModelState(key, id);
+    }
+
+    private async Task<object> ModelUpdateAsync(JsonElement message, int? id)
+    {
+        string? key = Text(message, "car");
+        if (_demo || !CarModels.Supported || key is null || !CarModelPack.IsKey(key) || !CarModels.IsDownloaded(key)) return new { id, update = false };
+        await CarModels.RefreshAsync(_demo);
+        if (CarModels.StateOf(key) != CarModelState.UpdateAvailable || CarModels.Find(key) is not { } entry) return new { id, update = false };
+        return new { id, update = true, size = entry.Size };
+    }
+
+    private CoreWebView2SharedBuffer? _modelBuffer;
+
+    private async Task ModelBytesAsync(JsonElement message, int? id, CoreWebView2? core)
+    {
+        string? key = Text(message, "car");
+        byte[]? bytes = null;
+        if (key is not null && CarModelPack.IsKey(key))
+        {
+            try { bytes = await Task.Run(() => CarModels.Read(key)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or CryptographicException or OutOfMemoryException) { App.LogError(ex); }
+        }
+        bool sent = false;
+        if (bytes is not null && core is not null && ReferenceEquals(_web?.CoreWebView2, core))
+        {
+            ReleaseModelBuffer();
+            try
+            {
+                var shared = core.Environment.CreateSharedBuffer((ulong)bytes.Length);
+                _modelBuffer = shared;
+                using (var stream = shared.OpenStream()) stream.Write(bytes, 0, bytes.Length);
+                core.PostSharedBufferToScript(shared, CoreWebView2SharedBufferAccess.ReadOnly, JsonSerializer.Serialize(new { id }));
+                sent = true;
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or NotImplementedException or OutOfMemoryException or IOException or ArgumentException)
+            {
+                ReleaseModelBuffer();
+            }
+        }
+        if (!sent) Post(new { id, error = "The 3D model couldn't be handed over." });
+        if (bytes is not null) _ = CompactAfterModelAsync();
+    }
+
+    private void ReleaseModelBuffer()
+    {
+        try { _modelBuffer?.Dispose(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        _modelBuffer = null;
+    }
+
+    private static async Task CompactAfterModelAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(15));
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
     }
 
     private static async Task<object> BlenderStateAsync(int? id)
@@ -663,44 +1014,87 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         string? key = Text(message, "car");
         if (key is null || !CarModelPack.IsKey(key) || await Task.Run(() => CarModels.Read(key)) is not { } car)
             return new { id, error = "Load the car's 3D model first." };
-        await CarModels.RefreshAsync(_demo);
-        var sceneState = CarModels.StateOf(BlenderRender.SceneKey);
-        if (sceneState != CarModelState.Downloaded)
+        if (CarModelTextures.IsCompressed(car))
         {
-            bool haveOld = sceneState == CarModelState.UpdateAvailable;
-            if (!haveOld && CarModels.Find(BlenderRender.SceneKey) is null) return new { id, error = "The showroom for Blender isn't available to download yet." };
-            Post(new { type = "blender-progress", text = "downloading" });
-            try { await CarModels.DownloadAsync(BlenderRender.SceneKey, _demo); }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-            {
-                if (!haveOld) return new { id, error = "The showroom for Blender couldn't be downloaded: " + ex.Message };
-            }
+            if (_blenderCar != key || _blenderPictures.Count == 0) return new { id, error = "The car's pictures for Blender weren't ready. Try again." };
+            var pictures = new Dictionary<int, (byte[] Bytes, string Mime)>(_blenderPictures);
+            car = await Task.Run(() => CarModelTextures.Swap(car, pictures));
         }
-        if (await Task.Run(() => CarModels.Read(BlenderRender.SceneKey)) is not { } scene) return new { id, error = "The showroom for Blender couldn't be opened." };
+        _blenderPictures.Clear();
         if (Text(message, "livery") is not { } liveryText || !message.TryGetProperty("job", out var job) || job.ValueKind != JsonValueKind.Object)
             return new { id, error = "The render settings were unreadable." };
+        byte[]? scene = null;
+        if (!BlenderRender.IsBuiltInScene(job))
+        {
+            var (showroom, problem) = await SceneForBlenderAsync(BlenderRender.SceneKey);
+            if (showroom is null) return new { id, error = problem };
+            scene = showroom;
+        }
         byte[] livery = Convert.FromBase64String(liveryText);
         var dispatcher = Dispatcher;
         byte[] picture = await BlenderRender.RenderAsync(blender, job, car, scene, livery,
-            text => dispatcher.BeginInvoke(() => Post(new { type = "blender-progress", text })), CancellationToken.None);
+            text => dispatcher.BeginInvoke(() => Post(new { type = "blender-progress", text })), _renderStop.Token);
         return new { id, png = Convert.ToBase64String(picture) };
+    }
+
+    private string? _blenderCar;
+    private readonly Dictionary<int, (byte[] Bytes, string Mime)> _blenderPictures = [];
+
+    private object BlenderPicture(JsonElement message, int? id)
+    {
+        string? key = Text(message, "car");
+        if (key is null || !message.TryGetProperty("image", out var i) || !i.TryGetInt32(out int image) || Text(message, "data") is not { } data) return new { id, error = "A picture for Blender was unreadable." };
+        if (_blenderCar != key) { _blenderPictures.Clear(); _blenderCar = key; }
+        _blenderPictures[image] = (Convert.FromBase64String(data), Text(message, "mime") == "image/png" ? "image/png" : "image/jpeg");
+        return new { id, ok = true };
+    }
+
+    private async Task<(byte[]? Scene, string Problem)> SceneForBlenderAsync(string key)
+    {
+        await CarModels.RefreshAsync(_demo);
+        string name = key.Equals(BlenderRender.SceneKey, StringComparison.OrdinalIgnoreCase) ? "The showroom for Blender" : "This Blender scene";
+        var sceneState = CarModels.StateOf(key);
+        if (sceneState != CarModelState.Downloaded)
+        {
+            bool haveOld = sceneState == CarModelState.UpdateAvailable;
+            if (!haveOld && CarModels.Find(key) is null) return (null, name + " isn't available to download yet.");
+            Post(new { type = "blender-progress", text = "downloading" });
+            try { await CarModels.DownloadAsync(key, _demo); }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                if (!haveOld) return (null, name + " couldn't be downloaded: " + ex.Message);
+            }
+        }
+        if (await Task.Run(() => CarModels.Read(key)) is not { } scene) return (null, name + " couldn't be opened.");
+        return (scene, "");
     }
 
     private async Task<object> SavePictureAsync(JsonElement message, int? id)
     {
         byte[] picture = Convert.FromBase64String(Text(message, "data") ?? "");
         if (picture.Length == 0) throw new InvalidOperationException("There was no picture to save.");
-        if (!External.Allowed("save dialog")) return new { id, canceled = true };
         string name = string.Concat((Text(message, "name") ?? "").Split(Path.GetInvalidFileNameChars())).Trim();
+        string extension = Path.GetExtension(name).ToLowerInvariant();
+        var (filter, defaultExtension) = extension switch
+        {
+            ".jpg" or ".jpeg" => ("JPG picture (*.jpg)|*.jpg", ".jpg"),
+            ".webp" => ("WebP picture (*.webp)|*.webp", ".webp"),
+            _ => ("PNG picture (*.png)|*.png", ".png"),
+        };
+        if (!External.Allowed("save dialog")) return new { id, canceled = true };
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
             Title = "Save picture",
-            Filter = "PNG picture (*.png)|*.png",
-            FileName = name.Length > 0 ? name : "Livrea render.png",
-            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+            Filter = filter,
+            DefaultExt = defaultExtension,
+            AddExtension = true,
+            FileName = name.Length > 0 ? name : "Graphica render.png",
+            InitialDirectory = _app.Config.Ui.PictureFolder is { } last && Directory.Exists(last) ? last : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
         };
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return new { id, canceled = true };
         await File.WriteAllBytesAsync(dialog.FileName, picture);
+        _app.Config.Ui.PictureFolder = Path.GetDirectoryName(dialog.FileName);
+        _app.Save();
         return new { id, file = Path.GetFileName(dialog.FileName) };
     }
 
@@ -713,17 +1107,22 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         string key = name.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) ? name[..^4] : "";
         const string headers = "Content-Type: model/gltf-binary\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: https://" + Host;
         var deferral = e.GetDeferral();
-        byte[]? bytes = null;
-        try { bytes = await Task.Run(() => CarModels.Read(key)); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { App.LogError(ex); }
         try
         {
+            byte[]? bytes = null;
+            try { bytes = await Task.Run(() => CarModels.Read(key)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or CryptographicException or OutOfMemoryException) { App.LogError(ex); }
             e.Response = bytes is null
                 ? environment.CreateWebResourceResponse(null, 404, "Not found", "Cache-Control: no-store\r\nAccess-Control-Allow-Origin: https://" + Host)
                 : environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK", headers + "\r\nContent-Length: " + bytes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
         catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException) { }
-        deferral.Complete();
+        finally
+        {
+            try { deferral.Complete(); }
+            catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException) { }
+        }
+        await CompactAfterModelAsync();
     }
 
     private static async Task<object> PaintsAsync(JsonElement message, int? id)
@@ -760,20 +1159,24 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         var deferral = e.GetDeferral();
         byte[]? bytes = null;
         bool thumb = parts.Length == 3 && parts[0] == "thumb";
-        if (parts.Length == 3 && (thumb || parts[0] == "file") && PaintLibrary.PathOf(parts[1], parts[2]) is { } path)
-        {
-            try { bytes = await Task.Run(() => thumb ? PaintLibrary.Thumb(path) : File.ReadAllBytes(path)); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) { }
-        }
         try
         {
+            if (parts.Length == 3 && (thumb || parts[0] == "file") && PaintLibrary.PathOf(parts[1], parts[2]) is { } path)
+            {
+                try { bytes = await Task.Run(() => thumb ? PaintLibrary.Thumb(path) : File.ReadAllBytes(path)); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or OutOfMemoryException or OverflowException or IndexOutOfRangeException) { }
+            }
             e.Response = bytes is null
                 ? environment.CreateWebResourceResponse(null, 404, "Not found", cors)
                 : environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK",
                     $"Content-Type: {(thumb ? "image/png" : "application/octet-stream")}\r\n{cors}\r\nContent-Length: {bytes.Length.ToString(CultureInfo.InvariantCulture)}");
         }
         catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException) { }
-        deferral.Complete();
+        finally
+        {
+            try { deferral.Complete(); }
+            catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException) { }
+        }
     }
 
     private async Task<object> TemplateAsync(JsonElement message, int? id)
@@ -796,6 +1199,16 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
             foreach (var file in list.EnumerateArray())
                 files.Add((Text(file, "name") ?? "", Convert.FromBase64String(Text(file, "data") ?? "")));
         if (files.Count == 0) throw new InvalidOperationException("There was nothing to save.");
+        await _saveGate.WaitAsync();
+        try { return await SaveLockedAsync(car, files, id); }
+        finally { _saveGate.Release(); }
+    }
+
+    private readonly SemaphoreSlim _saveGate = new(1, 1);
+    private CancellationTokenSource _renderStop = new();
+
+    private async Task<object> SaveLockedAsync(string? car, List<(string Name, byte[] Bytes)> files, int? id)
+    {
         _guard?.Saving();
         string folder;
         var written = _written ??= new WrittenPaints(Path.Combine(Folder, "written.json"));

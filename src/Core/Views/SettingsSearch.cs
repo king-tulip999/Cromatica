@@ -30,14 +30,14 @@ internal static class SettingsIndex
         "settings.sensorrate", "settings.background", "settings.access", "settings.pawnio", "settings.rescan",
     };
 
-    private static readonly HashSet<string> VelocitaOnly = new(StringComparer.Ordinal) { "settings.grr", "settings.simtools", "settings.overlaypage", "settings.statspage", "settings.storage" };
+    private static readonly HashSet<string> VelocitaOnly = new(StringComparer.Ordinal) { "settings.grr", "settings.simtools", "settings.overlaypage", "settings.setupspage", "settings.controllerpage", "settings.statspage", "settings.storage" };
 
-    private static readonly HashSet<string> LivreaOnly = new(StringComparer.Ordinal) { "settings.models" };
+    private static readonly HashSet<string> GraphicaOnly = new(StringComparer.Ordinal) { "settings.models", "settings.quitask" };
 
     public static IReadOnlyList<SearchEntry> All => _forApp ??= Entries.Where(e => e.Anchor is null || Fits(e.Anchor)).ToArray();
 
     private static bool Fits(string anchor) =>
-        (AppIdentity.IsVelocita || !VelocitaOnly.Contains(anchor)) && (AppIdentity.IsTecnica || !TecnicaOnly.Contains(anchor)) && (AppIdentity.IsLivrea || !LivreaOnly.Contains(anchor));
+        (AppIdentity.IsVelocita || !VelocitaOnly.Contains(anchor)) && (AppIdentity.IsTecnica || !TecnicaOnly.Contains(anchor)) && (AppIdentity.IsGraphica || !GraphicaOnly.Contains(anchor));
 
     private static SearchEntry[]? _forApp;
 
@@ -76,24 +76,24 @@ internal static class SettingsIndex
         new("iRacing Overlay", "In-game widgets from iRacing's live telemetry: Relative, Standings, fuel, delta, alerts and more.", "iRacing Overlay", "hud", "simracing.hud.panel", "hud race hud overlay relative standings leaderboard fuel strategy out lap delta lap timing flags telemetry iracing widgets widget keybind show hide"),
         new("iRacing Overlay layouts", "Layouts of widgets that switch by car or class; arrange them on screen.", "iRacing Overlay", "hud", Pages.RaceHudSection.LayoutsAnchor, "hud layout race qualifying practice endurance multiclass arrange move resize scale snap grid class car auto switch"),
         new("iRacing Overlay alerts", "Fuel, pit speed, traffic, flags, incidents and best-lap alerts in groups you can fold and arrange, with thresholds and cooldowns.", "iRacing Overlay", "hud", Pages.RaceHudSection.AlertsAnchor, "alerts notifications fuel low pit limiter speeding blue flag yellow incident limit personal best groups arrange"),
-        new("iRacing Overlay look", "Colors, background, corners and outline of the overlay; its keybinds.", "iRacing Overlay", "hud", Pages.RaceHudSection.SettingsAnchor, "hud look appearance colors colours theme custom palette background transparency opacity corners outline keybinds hotkeys hud settings"),
+        new("iRacing Overlay look", "Colors, font, background, corners and outline of the overlay; its keybinds.", "iRacing Overlay", "hud", Pages.RaceHudSection.SettingsAnchor, "hud look appearance colors colours theme custom palette font typeface text background transparency opacity corners outline keybinds hotkeys hud settings"),
         new("Fuel formulas", "How the overlay works out fuel per lap, laps to go, fuel to the flag, stops and the pit window, with the numbers now.", "iRacing Overlay", "hud", Pages.RaceHudSection.FuelAnchor, "fuel formula calculation per lap laps to go stops pit window estimate maths math"),
         new("FOV calculator", "Field of view for single or triple screens.", "Sim Racing Tools", "simracing", "simracing.fov", "fov triple angle curved bezel"),
         new("Compare FOV setups", "Overlay other screen setups on your rig: top-down view and numbers side by side; switch which one you're editing.", "Sim Racing Tools", "simracing", "simracing.compare", "compare triple 27 32 fov setups active edit"),
         new("Import / export iRacing screen setup", "Read your rig from iRacing, or write the calculator's FOV and triple setup back (the iRacing settings box under the calculator).", "Sim Racing Tools", "simracing", "simracing.fov.iracing", "iracing export import rendererDX11Monitor app.ini fov"),
-        new("iRacing Controller", "Every iRacing setting explained and editable, a health check and backups.", "Sim Racing Tools", "simracing", "simracing.iracing", "iracing ini app.ini renderer graphics settings health backup"),
-        new("iRacing Setup Manager", "Your iRacing car setups by car: search, rename, move, import, share packs for league mates and setups found in Downloads.", "Sim Racing Tools", "simracing", "simracing.setups", "setups sto setup files car garage share pack zip league downloads import export folders"),
+        new("iRacing Controller", "Every iRacing setting explained and editable, a health check and backups.", "iRacing Controller", "controller", "simracing.iracing", "iracing ini app.ini renderer graphics settings health backup"),
+        new("iRacing Setup Manager", "Your iRacing car setups by car: search, rename, move, import, share packs for league mates and setups found in Downloads.", "Setup Manager", "setups", "simracing.setups", "setups sto setup files car garage share pack zip league downloads import export folders"),
         new("Trading Paints", $"Start the Trading Paints Downloader, with {AppIdentity.Name} or with iRacing.", "Sim Racing Tools", "simracing", "simracing.tradingpaints", "paints liveries downloader iracing launch"),
         new("Car pictures in your paint", "Show your own paint on the car pictures in Session Stats, results and setups (Trading Paints card).", "Sim Racing Tools", "simracing", "simracing.tradingpaints", "livery paint skin car picture image render stats"),
-        new("iRacing keybinds", $"iRacing's own keyboard keys, changed from {AppIdentity.Name} (iRacing Controller → Keybinds).", "Sim Racing Tools", "simracing", Pages.IracingControllerSection.KeybindsAnchor, "iracing keys keybinds controls.cfg black box replay camera hotkeys"),
+        new("iRacing keybinds", $"iRacing's own keyboard keys, changed from {AppIdentity.Name} (iRacing Controller → Keybinds).", "iRacing Controller", "controller", Pages.IracingControllerSection.KeybindsAnchor, "iracing keys keybinds controls.cfg black box replay camera hotkeys"),
         new("Garage 61", $"Start the Garage 61 Telemetry Agent, with {AppIdentity.Name} or with iRacing.", "Sim Racing Tools", "simracing", "simracing.garage61", "garage61 telemetry laps agent iracing launch data"),
 
         new("Start with Windows", $"Start {AppIdentity.Name} when you sign in.", "Settings", "settings", "settings.startup", "startup boot login autostart background"),
         new("Start in background", "Start in the tray instead of opening the window.", "Settings", "settings", "settings.startup", "minimized tray hidden open background"),
-        new("Application settings", "Startup and window behavior in one place: start with Windows, start in background, close to tray, keep on top, notifications, quit.", "Settings", "settings", "settings.app", "application startup window behavior behavior"),
-        new("Window behavior", "Close in background, keep on top, notifications, quit (Application settings).", "Settings", "settings", "settings.window", "tray minimize notifications toast close background quit"),
+        new("General settings", "Settings → General: start with Windows, start in background, close to tray, keep on top, notifications, quit.", "Settings", "settings", "settings.app", "application startup window behavior behavior"),
+        new("Window behavior", "Close in background, keep on top, notifications, quit (Settings → General).", "Settings", "settings", "settings.window", "tray minimize notifications toast close background quit"),
         new("Sensor update rate", "Fast, Balanced, Low or a custom interval: how often sensors are read for every page.", "Settings", "settings", "settings.sensorrate", "performance polling refresh interval rate hardware sensors fast balanced low custom ms cpu usage resource"),
-        new("Lighter drawing while gaming", "Draw the window without the graphics card and pause animations while a game fills the screen or iRacing is open.", "Settings", "settings", "settings.light", "performance game gaming full screen fullscreen racing lag slow stutter gpu software rendering animations iracing"),
+        new("Reduce rendering overhead while gaming", "Draw the window without the graphics card and pause animations while a game fills the screen or iRacing is open.", "Settings", "settings", "settings.light", "performance game gaming full screen fullscreen racing lag slow stutter gpu software rendering animations iracing"),
         new("Background usage", "Standard or Reduced: read sensors less often while the window is in the tray or minimized.", "Settings", "settings", "settings.background", "performance resource usage background reduced standard minimized tray battery cpu"),
         new("Performance settings", "Sensor update rate and background usage for the whole app.", "Settings", "settings", "settings.performance", "performance resource usage speed polling"),
         new("Diagnostics", "Rescan hardware, refresh sensors, open logs, export a report, copy system information.", "Settings", "settings", "settings.diagnostics", "troubleshoot troubleshooting debug problem help support diagnostic"),
@@ -112,14 +112,17 @@ internal static class SettingsIndex
         new("What is PawnIO?", "The optional driver for CPU temperatures and motherboard fans: what it does, safety, removing it.", "Settings", "settings", "settings.pawnio", "pawnio driver kernel safe anti-cheat winring0 admin administrator uninstall"),
         new($"Reset {AppIdentity.Name}", "Back to defaults, as if freshly installed (a copy of your settings is kept).", "Settings", "settings", "settings.reset", "reset defaults factory start over clear wipe restore"),
         new($"Uninstall {AppIdentity.Name}", $"Delete {AppIdentity.Name}, its settings and everything it saved on this PC.", "Settings", "settings", "settings.uninstall", "uninstall remove delete app exe data appdata wipe clean"),
-        new("Updates", "Application settings, About and updates: check for a new version, install it, install updates automatically.", "Settings", "settings", "settings.updates", "update upgrade new version release download install check automatic auto"),
-        new($"About {AppIdentity.Name}", $"Application settings, About and updates: what {AppIdentity.Name} is, update checks and the project page.", "Settings", "settings", "settings.about", "about version project page github info"),
+        new("Updates", "Settings → Updates and about: check for a new version, install it, install updates automatically.", "Settings", "settings", "settings.updates", "update upgrade new version release download install check automatic auto"),
+        new($"About {AppIdentity.Name}", $"Settings → Updates and about: what {AppIdentity.Name} is, update checks and the project page.", "Settings", "settings", "settings.about", "about version project page github info"),
         new("Open on", $"The page {AppIdentity.Name} opens on when it starts.", "Settings", "settings", "settings.startpage", "start page startup page default page home first page open last page used"),
         new("Keep on top", "Keep the window above other windows.", "Settings", "settings", "settings.ontop", "always on top pin topmost float"),
+        new("Ask before quitting", "Offer to undo the session's design changes when quitting.", "Settings", "settings", "settings.quitask", "quit close prompt ask keep changes undo session autosave"),
         new("Theme", $"{AppIdentity.Name} (the glow theme, with its accent), Custom, color sets (Pastel, Neon, Night, High contrast…), Teams (F1, WEC, IMSA, GT World Challenge, NLS, IndyCar, NASCAR, rally, classics) and GRR; animations.", "Settings", "settings", "settings.theme", "glow tecnica velocita soft 2048 vanilla custom oled pastel dark mode black color animation appearance grr teams team f1 formula wec imsa nascar indycar rally gt world challenge nls nurburgring livery conditions night wet fog dawn floodlights high contrast colorblind accessible accent colour highlight pink violet purple blue cyan teal mint lime palette search"),
         new("Hardware access", "Admin rights and sensor driver status.", "Settings", "settings", "settings.access", "admin driver"),
         new("GRR League page", "Show or hide the GRR League page in the title bar.", "Settings", "settings", "settings.grr", "grr league page show hide standings schedule results"),
-        new("Sim Racing Tools page", "Show or hide the Sim Racing Tools page in the title bar.", "Settings", "settings", "settings.simtools", "sim racing tools fov controls setups page show hide"),
+        new("Sim Racing Tools page", "Show or hide the Sim Racing Tools page in the title bar.", "Settings", "settings", "settings.simtools", "sim racing tools fov companion apps page show hide"),
+        new("Setup Manager page", "Show or hide the Setup Manager page in the title bar.", "Settings", "settings", "settings.setupspage", "setup manager setups page show hide"),
+        new("iRacing Controller page", "Show or hide the iRacing Controller page in the title bar.", "Settings", "settings", "settings.controllerpage", "iracing controller settings keybinds backups page show hide"),
         new("iRacing Overlay page", "Show or hide the iRacing Overlay page in the title bar.", "Settings", "settings", "settings.overlaypage", "iracing overlay hud widgets page show hide"),
         new("Session Stats page", "Show or hide the Session Stats page in the title bar.", "Settings", "settings", "settings.statspage", "session stats laps pace page show hide"),
     };

@@ -8,10 +8,10 @@ namespace Core.LiveryShop;
 
 internal static class CarModelPack
 {
-    public const string Extension = ".lvm";
-    private static readonly byte[] Magic = "LVM1"u8.ToArray();
+    public const string Extension = ".cvm";
+    private static readonly byte[] Magic = "CVM1"u8.ToArray();
     private const int NonceSize = 12, TagSize = 16;
-    private static readonly byte[] Salt = "livrea car model pack v1"u8.ToArray();
+    private static readonly byte[] Salt = "graphica car model pack v1"u8.ToArray();
 
     public static byte[] DeriveKey(ReadOnlySpan<byte> secret)
     {
@@ -43,7 +43,7 @@ internal static class CarModelPack
     {
         int head = Magic.Length + NonceSize + TagSize;
         if (pack.Length < head || !pack.AsSpan(0, Magic.Length).SequenceEqual(Magic))
-            throw new InvalidDataException("This isn't a Livrea car model file.");
+            throw new InvalidDataException("This isn't a Graphica car model file.");
         var plain = new byte[pack.Length - head];
         try
         {
@@ -55,10 +55,23 @@ internal static class CarModelPack
             throw new InvalidDataException("The car model file is damaged or from another build.", ex);
         }
         using var source = new BrotliStream(new MemoryStream(plain), CompressionMode.Decompress);
+        var header = new byte[12];
+        source.ReadExactly(header);
+        uint length = BitConverter.ToUInt32(header, 8);
+        if (BitConverter.ToUInt32(header, 0) == GlbMagic && length >= header.Length && length <= Array.MaxLength)
+        {
+            var exact = new byte[length];
+            header.CopyTo(exact, 0);
+            source.ReadExactly(exact.AsSpan(header.Length));
+            return exact;
+        }
         using var glb = new MemoryStream();
+        glb.Write(header);
         source.CopyTo(glb);
         return glb.ToArray();
     }
+
+    private const uint GlbMagic = 0x46546C67;
 
     public static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
