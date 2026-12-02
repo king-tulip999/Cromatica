@@ -14,17 +14,31 @@ window.LiverySets = function (T, renderer, changed) {
       + '\tfor ( int i = 0; i < 4; i++ ) for ( int j = 0; j < 4; j++ ) s += textureLod( m, vec3( coord.xy + ( vec2( float( i ), float( j ) ) / 1.5 - 1.0 ) * r, coord.z ), 0.0 );\n'
       + '\treturn s / 16.0;\n'
       + '}\n#endif\n';
-    T.ShaderChunk.lights_fragment_begin = c.replace(call[0], '\t\t{ vec3 rdD = reflectedLight.directDiffuse; vec3 rdS = reflectedLight.directSpecular;\n'
+    const lit = c.replace(call[0], '\t\t{ vec3 rdD = reflectedLight.directDiffuse; vec3 rdS = reflectedLight.directSpecular;\n'
       + call[0]
       + '\t\t#if defined( USE_SHADOWMAP ) && ( NUM_SPOT_LIGHT_SHADOWS > 0 ) && defined( SHADOWMAP_TYPE_PCF )\n'
-      + '\t\tfloat rsh = receiveShadow && rectAreaLight.color.r + rectAreaLight.color.g + rectAreaLight.color.b > 0.0 ? rectShadow( spotShadowMap[ UNROLLED_LOOP_INDEX % NUM_SPOT_LIGHT_SHADOWS ], spotLightShadows[ UNROLLED_LOOP_INDEX % NUM_SPOT_LIGHT_SHADOWS ].shadowMapSize, spotLightShadows[ UNROLLED_LOOP_INDEX % NUM_SPOT_LIGHT_SHADOWS ].shadowBias, spotLightShadows[ UNROLLED_LOOP_INDEX % NUM_SPOT_LIGHT_SHADOWS ].shadowRadius, vSpotLightCoord[ UNROLLED_LOOP_INDEX % NUM_SPOT_LIGHT_SHADOWS ] ) : 1.0;\n'
+      + '\t\tfloat rsh = rectAreaLight.color.r + rectAreaLight.color.g + rectAreaLight.color.b > 0.0 ? rshS[ i % NUM_SPOT_LIGHT_SHADOWS ] : 1.0;\n'
       + '\t\treflectedLight.directDiffuse = rdD + ( reflectedLight.directDiffuse - rdD ) * rsh;\n'
       + '\t\treflectedLight.directSpecular = rdS + ( reflectedLight.directSpecular - rdS ) * rsh;\n'
       + '\t\t#elif defined( FLOOR_VIS )\n'
       + '\t\treflectedLight.directDiffuse = rdD + ( reflectedLight.directDiffuse - rdD ) * floorVis;\n'
       + '\t\treflectedLight.directSpecular = rdS + ( reflectedLight.directSpecular - rdS ) * floorVis;\n'
       + '\t\t#endif\n'
-      + '\t\t#ifdef NO_RECT_SPEC\n\t\treflectedLight.directSpecular = rdS + ( reflectedLight.directSpecular - rdS ) * smoothstep( 0.3, 0.7, material.roughness ) * RECT_SHEEN;\n\t\t#endif\n\t\t}\n');
+      + '\t\t#ifdef NO_RECT_SPEC\n\t\treflectedLight.directSpecular = rdS + ( reflectedLight.directSpecular - rdS ) * smoothstep( 0.3, 0.7, material.roughness ) * RECT_SHEEN;\n\t\t#endif\n\t\t}\n')
+      .replace('\tRectAreaLight rectAreaLight;\n', '\tRectAreaLight rectAreaLight;\n'
+      + '\t#if defined( USE_SHADOWMAP ) && ( NUM_SPOT_LIGHT_SHADOWS > 0 ) && defined( SHADOWMAP_TYPE_PCF )\n'
+      + '\tfloat rshS[ NUM_SPOT_LIGHT_SHADOWS ];\n'
+      + '\t#pragma unroll_loop_start\n'
+      + '\tfor ( int i = 0; i < NUM_SPOT_LIGHT_SHADOWS; i ++ ) {\n'
+      + '\t\trshS[ i ] = receiveShadow ? rectShadow( spotShadowMap[ i ], spotLightShadows[ i ].shadowMapSize, spotLightShadows[ i ].shadowBias, spotLightShadows[ i ].shadowRadius, vSpotLightCoord[ i ] ) : 1.0;\n'
+      + '\t}\n'
+      + '\t#pragma unroll_loop_end\n'
+      + '\t#endif\n');
+    const head = '\tRectAreaLight rectAreaLight;\n', start = '\t#pragma unroll_loop_start\n', stop = '\t#pragma unroll_loop_end\n';
+    const at = lit.indexOf(start + '\tfor ( int i = 0; i < NUM_RECT_AREA_LIGHTS;', lit.indexOf(head)), end = at < 0 ? -1 : lit.indexOf(stop, at);
+    if (at < 0 || end < 0) { T.ShaderChunk.lights_fragment_begin = lit.replace('rshS[ i % NUM_SPOT_LIGHT_SHADOWS ]', 'rshS[ UNROLLED_LOOP_INDEX % NUM_SPOT_LIGHT_SHADOWS ]'); return; }
+    T.ShaderChunk.lights_fragment_begin = lit.slice(0, at) + lit.slice(at + start.length, end) + lit.slice(end + stop.length);
+    T.ShaderChunk.lights_physical_pars_fragment = T.ShaderChunk.lights_physical_pars_fragment.replace(/texture2D\( (ltc_[12]), (uv|uvClearcoat) \)/g, 'textureLod( $1, $2, 0.0 )');
   }
 
   function lightPanels(root) {
@@ -480,13 +494,99 @@ window.LiverySets = function (T, renderer, changed) {
     const lin = y => y <= 0.04045 ? y / 12.92 : Math.pow((y + 0.055) / 1.055, 2.4), k = filmicInverse(shown) / exposure / lin(shown);
     return out.setRGB(k * lin(shown * pick.r / top), k * lin(shown * pick.g / top), k * lin(shown * pick.b / top));
   }
-  const FLOOR_RING_GLSL = 'uniform vec3 rgO, rgFar;\nuniform float rgY[ 4 ], rgA[ 4 ], rgR[ 4 ], rgW[ 4 ];\nuniform vec3 rgL[ 4 ];\n'
+  const FLOOR_RING_GLSL = 'uniform vec3 rgO, rgFar;\nuniform float rgY[ 4 ], rgA[ 4 ], rgR[ 4 ], rgW[ 4 ];\nuniform vec3 rgL[ 4 ];\nuniform int rgN, pnN;\nuniform vec4 pnP[ 64 ];\nuniform vec3 pnC[ 64 ];\n'
     + 'float ringPoint( vec3 p, vec3 q ) { vec3 d = q - p; float d2 = dot( d, d ); return d.y * d.y / ( d2 * d2 ); }\n'
-    + 'vec3 ringFloor( vec3 p ) { vec3 e = vec3( 0.0 ); for ( int k = 0; k < 4; k ++ ) { vec3 o = rgO + vec3( 0.0, rgY[ k ], 0.0 ); float a = rgA[ k ], r = rgR[ k ], s = 0.0;'
+    + 'vec3 ringFloor( vec3 p ) { vec3 e = vec3( 0.0 ); for ( int i = 0; i < 64; i ++ ) { if ( i >= pnN ) break; e += pnC[ i ] * pnP[ i ].w * ringPoint( p, rgO + pnP[ i ].xyz ); }'
+    + ' for ( int k = 0; k < 4; k ++ ) { if ( k >= rgN ) break; vec3 o = rgO + vec3( 0.0, rgY[ k ], 0.0 ); float a = rgA[ k ], r = rgR[ k ], s = 0.0;'
     + ' float dS = 2.0 * a / ' + FLOOR_RING_STEPS + '.0, dC = PI * r / ' + FLOOR_RING_STEPS + '.0;'
     + ' for ( int i = 0; i < ' + FLOOR_RING_STEPS + '; i ++ ) { float f = ( float( i ) + 0.5 ) / ' + FLOOR_RING_STEPS + '.0; float u = - a + f * 2.0 * a; float t = - 0.5 * PI + f * PI; vec2 cs = vec2( cos( t ), sin( t ) ) * r;'
     + ' s += dS * ( ringPoint( p, o + vec3( u, 0.0, - r ) ) + ringPoint( p, o + vec3( u, 0.0, r ) ) ) + dC * ( ringPoint( p, o + vec3( a + cs.x, 0.0, cs.y ) ) + ringPoint( p, o + vec3( - a - cs.x, 0.0, cs.y ) ) ); }'
     + ' e += rgL[ k ] * rgW[ k ] * s; } return e; }\n';
+  const PANEL_Y = 4.0, PANEL_HALF = 4.2, PANEL_RES = 2048, PANEL_BLOCK = 8, PANEL_HW = 0.06, PANEL_POINTS = 64;
+  const pSat = v => v < 0 ? 0 : v > 1 ? 1 : v;
+  const pBox = (x, y, bx, by, r = 0) => { const qx = Math.abs(x) - bx + r, qy = Math.abs(y) - by + r; return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r; };
+  const pSeg = (px, py, ax, ay, bx, by) => { const pax = px - ax, pay = py - ay, bax = bx - ax, bay = by - ay, h = pSat((pax * bax + pay * bay) / (bax * bax + bay * bay)); return Math.hypot(pax - bax * h, pay - bay * h); };
+  const pHex = (x, y) => { const ax = Math.abs(x), ay = Math.abs(y); return Math.max(ax, ax * 0.5 + ay * 0.8660254); };
+  const pCell = (px, py) => {
+    const s = 1.7320508, ax = Math.floor(px) + 0.5, ay = (Math.floor(py / s) + 0.5) * s, bx = Math.round(px), by = Math.round(py / s) * s;
+    return (px - ax) ** 2 + (py - ay) ** 2 < (px - bx) ** 2 + (py - by) ** 2 ? [px - ax, py - ay, ax, ay] : [px - bx, py - by, bx, by];
+  };
+  const pRing = (cx, cy) => { const r = cy / 0.8660254, q = cx - r / 2; return Math.round((Math.abs(q) + Math.abs(r) + Math.abs(q + r)) / 2); };
+  const pNear = (n, dist) => { let best = 0, bd = 1e9; for (let k = 0; k < n; k++) { const d = dist(k); if (d < bd) { bd = d; best = k; } } return best; };
+  const pNames = (word, n) => Array.from({ length: n }, (_, i) => word + ' ' + (i + 1));
+  const PANELS = {
+    rings: { name: 'Stepped rings', parts: ['Inner ring', 'Second ring', 'Third ring', 'Outer ring'] },
+    strips: { name: 'Long strips', parts: pNames('Strip', 7), f: (x, y, hw) => { let d = 1e9; for (let k = 0; k < 7; k++) { const yy = (k - 3) * 0.75; d = Math.min(d, pSeg(x, y, -3, yy, 3, yy) - hw * 1.4); } return d; }, part: (x, y) => Math.max(0, Math.min(6, Math.round(y / 0.75) + 3)) },
+    softbox: { name: 'One big softbox', parts: ['Softbox'], f: (x, y) => pBox(x, y, 2.6, 1.25, 0.12), part: () => 0 },
+    grid: { name: 'Softbox grid', parts: pNames('Panel', 6), f: (x, y) => { let d = 1e9; for (const cx of [-1.8, 0, 1.8]) for (const cy of [-0.65, 0.65]) d = Math.min(d, pBox(x - cx, y - cy, 0.78, 0.52, 0.06)); return d; }, part: (x, y) => (y < 0 ? 0 : 3) + (x < -0.9 ? 0 : x > 0.9 ? 2 : 1) },
+    nested: { name: 'Nested rectangles', parts: ['Inner rectangle', 'Second rectangle', 'Third rectangle', 'Outer rectangle'], f: (x, y, hw) => { let d = 1e9; for (const s of [0.65, 1.25, 1.85, 2.45]) d = Math.min(d, Math.abs(pBox(x, y, s * 1.4, s, 0.3)) - hw * 1.3); return d; }, part: (x, y) => pNear(4, k => { const s = 0.65 + k * 0.6; return Math.abs(pBox(x, y, s * 1.4, s, 0.3)); }) },
+    slats: { name: 'Staggered slats', parts: pNames('Row', 7), f: (x, y, hw) => { const j = Math.max(-3, Math.min(3, Math.round(y / 0.62))), u = x - (j & 1 ? 0.75 : 0), k = Math.max(-2, Math.min(2, Math.round(u / 1.5))); return pBox(u - k * 1.5, y - j * 0.62, 0.55, hw * 1.3, hw * 1.3); }, part: (x, y) => Math.max(-3, Math.min(3, Math.round(y / 0.62))) + 3 },
+    waves: { name: 'Wave tubes', parts: pNames('Wave', 6), f: (x, y, hw) => { let d = 1e9; for (let k = 0; k < 6; k++) d = Math.min(d, Math.abs(y - (k - 2.5) * 0.8 - 0.22 * Math.sin(x * 1.5 + k)) * 0.85); return Math.max(d - hw * 1.2, Math.abs(x) - 3.3); }, part: (x, y) => pNear(6, k => Math.abs(y - (k - 2.5) * 0.8 - 0.22 * Math.sin(x * 1.5 + k))) },
+    chevrons: { name: 'Chevrons', parts: pNames('Chevron', 5), f: (x, y, hw) => { let d = 1e9; for (let k = -2; k <= 2; k++) { const cx = k * 1.25; d = Math.min(d, pSeg(x, y, cx + 0.5, 0, cx - 0.5, 1.7), pSeg(x, y, cx + 0.5, 0, cx - 0.5, -1.7)); } return d - hw * 1.2; }, part: (x, y) => pNear(5, k => { const cx = (k - 2) * 1.25; return Math.min(pSeg(x, y, cx + 0.5, 0, cx - 0.5, 1.7), pSeg(x, y, cx + 0.5, 0, cx - 0.5, -1.7)); }) },
+    honeycomb: { name: 'Honeycomb', parts: ['Center', 'Middle', 'Outer', 'Frame'], f: (x, y, hw) => { const c = 0.95, [lx, ly] = pCell(x / c, y / c), d = (0.5 - pHex(lx, ly)) * c - hw, reg = pHex(x, y) - 3; return Math.min(Math.max(d, reg), Math.abs(reg) - hw * 1.4); }, part: (x, y) => { if (Math.abs(pHex(x, y) - 3) < 0.15) return 3; const [, , cx, cy] = pCell(x / 0.95, y / 0.95), r = pRing(cx, cy); return r <= 1 ? 0 : r === 2 ? 1 : 2; } },
+    hextiles: { name: 'Hex tiles', parts: ['Center', 'Inner ring', 'Middle ring', 'Outer ring'], f: (x, y, hw) => { const c = 1.1, [lx, ly, cx, cy] = pCell(x / c, y / c); return Math.hypot(cx, cy) * c > 2.9 ? 0.3 : (pHex(lx, ly) - 0.5) * c + hw * 0.8; }, part: (x, y) => { const [, , cx, cy] = pCell(x / 1.1, y / 1.1); return Math.min(3, pRing(cx, cy)); } }
+  };
+  const PANEL_PARTS = 7;
+  const panelCache = {};
+  function panelData(id) {
+    if (panelCache[id]) return panelCache[id];
+    const f = PANELS[id].f, part = PANELS[id].part, np = PANELS[id].parts.length, n = PANEL_RES, px = 2 * PANEL_HALF / n, B = PANEL_BLOCK, nb = n / B, bs = B * px, reach = bs * 0.75 + px;
+    const rg = new Uint8Array(n * n * 2), area = new Float32Array(nb * nb * np);
+    for (let bj = 0; bj < nb; bj++) for (let bi = 0; bi < nb; bi++) {
+      const cx = -PANEL_HALF + (bi + 0.5) * bs, cz = -PANEL_HALF + (bj + 0.5) * bs, dc = f(cx, cz, PANEL_HW), at = (bj * nb + bi) * np;
+      if (dc > reach) continue;
+      for (let j = bj * B; j < bj * B + B; j++) {
+        const z = -PANEL_HALF + (j + 0.5) * px;
+        for (let i = bi * B; i < bi * B + B; i++) {
+          const x = -PANEL_HALF + (i + 0.5) * px, v = dc < -reach ? 1 : pSat(0.5 - f(x, z, PANEL_HW) / px);
+          if (v <= 0) continue;
+          const p = np > 1 ? part(x, z) : 0, k = (j * n + i) * 2;
+          rg[k] = Math.round(v * 255); rg[k + 1] = p * 32; area[at + p] += v * px * px;
+        }
+      }
+    }
+    const tex = new T.DataTexture(rg, n, n, T.RGFormat, T.UnsignedByteType);
+    tex.generateMipmaps = false; tex.minFilter = T.LinearFilter; tex.magFilter = T.LinearFilter; tex.needsUpdate = true;
+    const blocks = [];
+    let ex = 1e-3, ez = 1e-3, total = 0;
+    for (let bj = 0; bj < nb; bj++) for (let bi = 0; bi < nb; bi++) {
+      const at = (bj * nb + bi) * np, parts = area.subarray(at, at + np);
+      let a = 0;
+      for (let p = 0; p < np; p++) a += parts[p];
+      if (a <= 0) continue;
+      const x = -PANEL_HALF + (bi + 0.5) * bs, z = -PANEL_HALF + (bj + 0.5) * bs;
+      blocks.push({ x, z, a, parts }); total += a; ex = Math.max(ex, Math.abs(x)); ez = Math.max(ez, Math.abs(z));
+    }
+    const sumParts = list => { const s = new Float64Array(np); for (const b of list) for (let p = 0; p < np; p++) s[p] += b.parts[p]; return s; };
+    const cells = 8, cw = 2 * PANEL_HALF / cells, byCell = Array.from({ length: cells * cells }, () => []), pts = [];
+    for (const b of blocks) byCell[Math.min(cells - 1, Math.floor((b.z + PANEL_HALF) / cw)) * cells + Math.min(cells - 1, Math.floor((b.x + PANEL_HALF) / cw))].push(b);
+    for (const list of byCell) {
+      const a = list.reduce((s, b) => s + b.a, 0);
+      if (a > 0) pts.push({ x: list.reduce((s, b) => s + b.x * b.a, 0) / a, z: list.reduce((s, b) => s + b.z * b.a, 0) / a, a, parts: sumParts(list) });
+    }
+    const wedges = [[], [], [], []];
+    for (const b of blocks) wedges[Math.abs(b.x) / ex > Math.abs(b.z) / ez ? (b.x > 0 ? 2 : 3) : (b.z > 0 ? 0 : 1)].push(b);
+    const spots = [], rects = [];
+    wedges.forEach((list, w) => {
+      const along = w < 2 ? 'x' : 'z';
+      list.sort((p, q) => p[along] - q[along]);
+      const sum = list.reduce((s, b) => s + b.a, 0);
+      let sx = 0, sz = 0;
+      for (const b of list) { sx += b.x * b.a; sz += b.z * b.a; }
+      spots.push(sum > 0 ? [sx / sum, sz / sum] : null);
+      const bins = [[], [], [], []];
+      let run = 0;
+      for (const b of list) { bins[Math.min(3, Math.floor(run / sum * 4))].push(b); run += b.a; }
+      rects.push(bins.map(bin => {
+        if (!bin.length) return null;
+        let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+        for (const b of bin) { x0 = Math.min(x0, b.x); x1 = Math.max(x1, b.x); z0 = Math.min(z0, b.z); z1 = Math.max(z1, b.z); }
+        const w2 = x1 - x0 + bs, h2 = z1 - z0 + bs;
+        return { x: (x0 + x1) / 2, z: (z0 + z1) / 2, w: w2, h: h2, parts: sumParts(bin).map(v => v / (w2 * h2)) };
+      }));
+    });
+    return (panelCache[id] = { tex, pts, spots, rects, np, area: total });
+  }
   function studio() {
     if (T.RectAreaLightUniformsLib && !ltcReady) { T.RectAreaLightUniformsLib.init(); ltcReady = true; }
     rectShadows();
@@ -540,7 +640,8 @@ window.LiverySets = function (T, renderer, changed) {
     quad.frustumCulled = false;
     quadScene.add(quad);
     const contactU = { contactMap: { value: contactMap.texture }, contactView: { value: new T.Matrix4() }, contactOn: { value: 0 } };
-    const floorRingU = { rgO: { value: new T.Vector3() }, rgFar: { value: new T.Vector3() }, rgY: { value: STUDIO_RINGS.map(r => r.y) }, rgA: { value: STUDIO_RINGS.map(r => r.a) }, rgR: { value: STUDIO_RINGS.map(r => r.r) }, rgW: { value: STUDIO_RINGS.map(r => r.w) }, rgL: { value: STUDIO_RINGS.map(() => new T.Vector3()) } };
+    const floorRingU = { rgO: { value: new T.Vector3() }, rgFar: { value: new T.Vector3() }, rgY: { value: STUDIO_RINGS.map(r => r.y) }, rgA: { value: STUDIO_RINGS.map(r => r.a) }, rgR: { value: STUDIO_RINGS.map(r => r.r) }, rgW: { value: STUDIO_RINGS.map(r => r.w) }, rgL: { value: STUDIO_RINGS.map(() => new T.Vector3()) }, rgN: { value: STUDIO_RINGS.length }, pnN: { value: 0 }, pnP: { value: Array.from({ length: 64 }, () => new T.Vector4()) }, pnC: { value: Array.from({ length: 64 }, () => new T.Vector3()) } };
+    let panel = null;
     groundMat.customProgramCacheKey = () => 'studio-ring-floor';
     groundMat.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, contactU, floorRingU);
@@ -556,7 +657,14 @@ window.LiverySets = function (T, renderer, changed) {
     function ringLamps(at) {
       const out = [], lamp = new T.Vector3();
       g.updateMatrixWorld(true);
-      STUDIO_RINGS.forEach(r => {
+      if (panel) {
+        panel.pts.forEach((pt, i) => {
+          lamp.set(pt.x, PANEL_Y, pt.z).applyMatrix4(g.matrixWorld);
+          const dx = lamp.x - at.x, dy = lamp.y - at.y, dz = lamp.z - at.z, d2 = dx * dx + dy * dy + dz * dz, c = floorRingU.pnC.value[i];
+          out.push({ p: lamp.clone(), w: pt.a * (0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z + 1e-6) * dy * dy / (d2 * d2) });
+        });
+      }
+      if (!panel) STUDIO_RINGS.forEach(r => {
         const straight = 2 * r.a, bend = Math.PI * r.r, loop = 2 * straight + 2 * bend, n = STUDIO.ringSamples, step = loop / n;
         for (let i = 0; i < n; i++) {
           let d = (i + 0.5) * step;
@@ -625,7 +733,7 @@ window.LiverySets = function (T, renderer, changed) {
       contactU.contactOn.value = 1;
     }
     const ringGeo = STUDIO_RINGS.map((r, i) => ({ k: i + 1, c: [0, r.y, 0], ax: [1, 0], a: r.a, r: r.r, w: r.w })), ringLe = ringGeo.map(() => new T.Vector3()), ringPick = ringGeo.map(() => new T.Color(1, 1, 1));
-    const ringMats = [], ringRects = [], ringSpots = [], ringLook = new T.Vector3();
+    const ringMats = [], ringMeshes = [], ringRects = [], ringSpots = [], ringLook = new T.Vector3();
     const ringFade = (cam, step) => {
       if (!cam.isPerspectiveCamera) return 1;
       cam.getWorldDirection(ringLook);
@@ -645,12 +753,12 @@ window.LiverySets = function (T, renderer, changed) {
       mesh.rotation.x = Math.PI / 2; mesh.position.set(r.c[0], r.c[1], r.c[2]); mesh.userData.glow = true;
       const le = ringLe[ringMats.length], pick = ringPick[ringMats.length], step = Math.min(RING_STEPS - 1, ringGeo.length - 1 - ringMats.length);
       mesh.onBeforeRender = (rr, sc, cam) => trueHue(mat.color, pick, Math.max(le.x, le.y, le.z) * ringFade(cam, step), rr.toneMappingExposure || 1);
-      g.add(mesh); ringMats.push(mat);
+      g.add(mesh); ringMats.push(mat); ringMeshes.push(mesh);
       const bow = 2 * r.r / Math.PI;
       for (const [x, z, sx, sz, gain] of [[0, r.r, 2 * r.a, r.w, 1], [0, -r.r, 2 * r.a, r.w, 1], [r.a + bow, 0, r.w, 2 * r.r, Math.PI / 2], [-r.a - bow, 0, r.w, 2 * r.r, Math.PI / 2]]) {
         const rect = new T.RectAreaLight(0xffffff, 0, sx, sz);
         rect.position.set(r.c[0] + x, r.c[1] - 0.01, r.c[2] + z); rect.rotation.set(-Math.PI / 2, 0, 0);
-        rect.userData.ring = ringRects.length >> 2; rect.userData.gain = gain;
+        rect.userData.ring = ringRects.length >> 2; rect.userData.gain = gain; rect.userData.orig = { p: rect.position.clone(), w: sx, h: sz, gain };
         carLights.add(rect); ringRects.push(rect);
       }
     }
@@ -658,6 +766,7 @@ window.LiverySets = function (T, renderer, changed) {
     for (const [x, z] of [[0, side], [0, -side], [end, 0], [-end, 0]]) {
       const sp = new T.SpotLight(0xffffff, 0, 0, Math.min(1.2, Math.max(0.35, Math.atan(2.8 / high))), 1, 2);
       sp.position.set(x, high - 0.02, z);
+      sp.userData.orig = sp.position.clone();
       sp.shadow.camera.up.set(0, 0, 1);
       sp.castShadow = true;
       sp.shadow.mapSize.set(1024, 1024);
@@ -668,6 +777,58 @@ window.LiverySets = function (T, renderer, changed) {
       ringSpots.push(sp);
     }
     for (const sp of ringSpots) carLights.add(sp, sp.target);
+    const partPick = Array.from({ length: PANEL_PARTS }, () => new T.Color(1, 1, 1)), partLe = Array.from({ length: PANEL_PARTS }, () => new T.Vector3()), partShow = Array.from({ length: PANEL_PARTS }, () => new T.Color());
+    const panelU = { pnTex: { value: null }, pnCol: { value: partShow } };
+    const panelMat = new T.MeshBasicMaterial({ color: 0xffffff, side: T.DoubleSide, toneMapped: true, transparent: true, depthWrite: false, blending: T.AdditiveBlending });
+    panelMat.customProgramCacheKey = () => 'studio-panel';
+    panelMat.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, panelU);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vPn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPn = uv;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vPn;\nuniform sampler2D pnTex;\nuniform vec3 pnCol[ ' + PANEL_PARTS + ' ];')
+        .replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'float pnA = texture2D( pnTex, vPn ).r; int pnId = int( texelFetch( pnTex, ivec2( vPn * vec2( textureSize( pnTex, 0 ) ) ), 0 ).g * 255.0 / 32.0 + 0.5 ); vec4 diffuseColor = vec4( pnCol[ pnId ], opacity * pnA );');
+    };
+    const panelMesh = new T.Mesh(new T.PlaneGeometry(2 * PANEL_HALF, 2 * PANEL_HALF), panelMat);
+    panelMesh.rotation.x = Math.PI / 2; panelMesh.position.set(0, PANEL_Y, 0); panelMesh.userData.glow = true; panelMesh.visible = false;
+    panelMesh.onBeforeRender = (rr, sc, cam) => { const f = ringFade(cam, 0), ex = rr.toneMappingExposure || 1; partShow.forEach((c, k) => trueHue(c, partPick[k], Math.max(partLe[k].x, partLe[k].y, partLe[k].z) * f, ex)); };
+    g.add(panelMesh);
+    const ringSpec = { geo: ringGeo, le: ringLe, panel: null }, partNames = Object.fromEntries(Object.entries(PANELS).map(([k, p]) => [k, p.parts]));
+    let panelId = 'rings';
+    function usePanel(id) {
+      if (id === panelId) return;
+      if (panel) { panel.tex.dispose(); delete panelCache[panelId]; }
+      panelId = id; bakedFor = '';
+      panel = id === 'rings' ? null : panelData(id);
+      for (const m of ringMeshes) m.visible = !panel;
+      panelMesh.visible = !!panel;
+      floorRingU.rgN.value = panel ? 0 : STUDIO_RINGS.length;
+      floorRingU.pnN.value = panel ? panel.pts.length : 0;
+      if (panel) panel.pts.forEach((pt, i) => floorRingU.pnP.value[i].set(pt.x, PANEL_Y, pt.z, pt.a));
+      ringSpec.geo = panel ? [] : ringGeo;
+      ringSpec.panel = panel ? { shape: Object.keys(PANELS).indexOf(id), y: PANEL_Y, le: partLe } : null;
+      panelU.pnTex.value = panel ? panel.tex : null;
+      ringRects.forEach((rect, i) => {
+        const o = rect.userData.orig, r = panel && panel.rects[i % 4][i >> 2];
+        if (!panel) { rect.position.copy(o.p); rect.width = o.w; rect.height = o.h; rect.userData.gain = o.gain; rect.userData.parts = null; return; }
+        rect.userData.gain = 0; rect.userData.parts = r ? r.parts : null;
+        if (r) { rect.position.set(r.x, PANEL_Y - 0.01, r.z); rect.width = r.w; rect.height = r.h; }
+      });
+      ringSpots.forEach((sp, i) => {
+        const s = panel && panel.spots[i];
+        if (s) sp.position.set(s[0], PANEL_Y - 0.02, s[1]); else sp.position.copy(sp.userData.orig);
+      });
+    }
+    function panelPng() {
+      if (panel.png) return panel.png;
+      const n = PANEL_RES, c = document.createElement('canvas');
+      c.width = c.height = n;
+      const cx = c.getContext('2d'), img = cx.createImageData(n, n), src = panel.tex.image.data, d = img.data;
+      for (let j = 0; j < n; j++) {
+        const row = (n - 1 - j) * n;
+        for (let i = 0; i < n; i++) { const s = (j * n + i) * 2, t = (row + i) * 4; d[t] = src[s]; d[t + 1] = src[s + 1]; d[t + 3] = 255; }
+      }
+      cx.putImageData(img, 0, 0);
+      return (panel.png = c.toDataURL('image/png').split(',')[1]);
+    }
     function fitCar(box, car, renderer) {
       carLights.updateMatrixWorld(true);
       g.updateMatrixWorld(true); g.getWorldPosition(floorRingU.rgO.value);
@@ -676,7 +837,10 @@ window.LiverySets = function (T, renderer, changed) {
     }
     function dispose() { for (const t of [nearA, nearB, wideA, wideB, hitRT, contactMap]) t.dispose(); for (const m of ringMats) m.dispose(); bakeMat.dispose(); castMat.dispose(); addMat.dispose(); blurMat.dispose(); mixMat.dispose(); quad.geometry.dispose(); }
     let lightTint = new T.Color(1, 1, 1), lightK = 1;
-    function setLights({ color, level, rings, baseColor, baseLevel }) {
+    function setLights({ color, level, rings, baseColor, baseLevel, ceiling }) {
+      usePanel(PANELS[ceiling] ? ceiling : 'rings');
+      const parts = panel ? rings : null;
+      if (panel) rings = null;
       ringGeo.forEach((r, i) => {
         const ring = rings && rings[i], rc = new T.Color(ring ? ring.color : color), rl = ring ? ring.level : level;
         const lin = v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4), lc = new T.Color(lin(rc.r), lin(rc.g), lin(rc.b));
@@ -685,6 +849,22 @@ window.LiverySets = function (T, renderer, changed) {
         floorRingU.rgL.value[i].copy(ringLe[i]);
         for (const rect of ringRects) if (rect.userData.ring === i) { rect.color.copy(lc); rect.intensity = RING_GLOW * rl * rect.userData.gain; }
       });
+      if (panel) {
+        const lin = v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        for (let k = 0; k < PANEL_PARTS; k++) {
+          const pt = parts && parts[k], pc = new T.Color(pt ? pt.color : color), pl = k < panel.np ? (pt ? pt.level : level) : 0;
+          partPick[k].copy(pc); partLe[k].set(lin(pc.r), lin(pc.g), lin(pc.b)).multiplyScalar(RING_GLOW * pl);
+        }
+        const mix = (out, w, scale) => { out.set(0, 0, 0); for (let k = 0; k < panel.np; k++) out.addScaledVector(partLe[k], w[k] * scale); return out; };
+        panel.pts.forEach((pt, i) => mix(floorRingU.pnC.value[i], pt.parts, 1 / pt.a));
+        const v = new T.Vector3();
+        for (const rect of ringRects) {
+          if (!rect.userData.parts) { rect.intensity = 0; continue; }
+          mix(v, rect.userData.parts, 1);
+          const peak = Math.max(v.x, v.y, v.z);
+          rect.intensity = peak; if (peak > 0) rect.color.setRGB(v.x / peak, v.y / peak, v.z / peak);
+        }
+      }
       const cl = new T.Color(baseColor || color), k = (baseLevel == null ? level : baseLevel) / 0.5;
       lightTint.copy(cl); lightK = k;
       skyMat.color.copy(cl).multiplyScalar(k);
@@ -693,10 +873,10 @@ window.LiverySets = function (T, renderer, changed) {
     return Promise.resolve({
       group: g, light: null, view: { yaw: 2.44, pitch: 0.08 }, reflect: 0, floorRough: 0, bloom: [0, 0], sink: 0, sealed: true, lift: 0, night: false,
       setLights, fitCar, dispose, occluders: [], carLights, beams: false, fog: null, floor: null, floorIds: [], wallIds: [], tone: null,
-      carDiffuse: 1, carInside: STUDIO.inside, carSpec: CAR_SPEC, carSharp: CAR_SHARP, glassSpec: GLASS_SPEC, rings: ringGeo.length, ringSpec: { geo: ringGeo, le: ringLe }, ringSpecK: RING_SPEC_K, ringSpecGain: RING_SPEC_GAIN,
+      carDiffuse: 1, carInside: STUDIO.inside, carSpec: CAR_SPEC, carSharp: CAR_SHARP, glassSpec: GLASS_SPEC, rings: ringGeo.length, ringSpec, ceilings: Object.fromEntries(Object.entries(PANELS).map(([k, p]) => [k, p.name])), ceilingParts: partNames, ringSpecK: RING_SPEC_K, ringSpecGain: RING_SPEC_GAIN,
       mirrors: [], reflectors: [], panels: null, filmic: true, blender: null, studio: true,
       room: { r: 40, y1: 30, yaw: 0, home: false }, exposure: [STUDIO.exposure], vignette: STUDIO.vignette,
-      studioJob: () => ({ cal: STUDIO.cal, sky: STUDIO.sky, horizon: STUDIO.horizon, ground: STUDIO.ground, floorAlbedo: STUDIO.floorAlbedo, tint: lightTint.toArray(), level: lightK, rings: ringGeo.map((r, i) => ({ c: r.c, a: r.a, r: r.r, w: r.w, light: ringLe[i].toArray() })) })
+      studioJob: () => ({ cal: STUDIO.cal, sky: STUDIO.sky, horizon: STUDIO.horizon, ground: STUDIO.ground, floorAlbedo: STUDIO.floorAlbedo, tint: lightTint.toArray(), level: lightK, rings: panel ? [] : ringGeo.map((r, i) => ({ c: r.c, a: r.a, r: r.r, w: r.w, light: ringLe[i].toArray() })), panel: panel ? { y: PANEL_Y, half: PANEL_HALF, mask: panelPng(), parts: partLe.slice(0, panel.np).map(v => v.toArray()) } : null })
     });
   }
 

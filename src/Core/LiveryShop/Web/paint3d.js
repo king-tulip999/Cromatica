@@ -58,8 +58,8 @@ window.LiveryPaint3D = function (A) {
     + '<label class="w v3keep hidden">Scene<select class="v3scene"><option value="studio">Studio</option></select></label><p class="note v3keep v3plainnote hidden" style="grid-column:1/-1;margin:-4px 0 0">The lightest scene, for the smoothest painting.</p><label class="w">Floor<select class="v3room"></select></label><label class="w">Walls<select class="v3walls"></select></label><label class="w">Strips<select class="v3strip"></select></label><label class="w">Ceiling<select class="v3ceil"></select></label>'
     + '<label class="w">Light brightness<input type="range" class="v3lb" min="0.2" max="1.6" step="0.01"></label>'
     + '<label class="v3lcrow">Light color<input type="color" class="v3lc"></label>'
-    + '<div class="w v3rings hidden" style="grid-column:1/-1"><label class="chk"><input type="checkbox" class="v3rlink">Same for all rings</label>'
-    + ['Inner ring', 'Second ring', 'Third ring', 'Outer ring'].map((n, i) => '<label class="w v3rrow">' + n + '<input type="range" class="v3rb" data-ring="' + i + '" min="0" max="2" step="0.01"><input type="color" class="v3rc" data-ring="' + i + '"></label>').join('')
+    + '<div class="w v3rings hidden" style="grid-column:1/-1"><label class="chk"><input type="checkbox" class="v3rlink"><span class="v3rlt">Same for all rings</span></label>'
+    + ['Inner ring', 'Second ring', 'Third ring', 'Outer ring', '', '', ''].map((n, i) => '<label class="w v3rrow"><span class="v3rn">' + n + '</span><input type="range" class="v3rb" data-ring="' + i + '" min="0" max="2" step="0.01"><input type="color" class="v3rc" data-ring="' + i + '"></label>').join('')
     + '</div>'
     + '<label class="chk w"><input type="checkbox" class="v3clon">Camera light</label>'
     + '<label class="w">Camera light brightness<input type="range" class="v3cl" min="0.2" max="2" step="0.01"></label>'
@@ -425,10 +425,22 @@ window.LiveryPaint3D = function (A) {
   function stageLevel() { return stageLights.level * (stageLights.night ? 0.3 : 1); }
   const NIGHT_TINT = new T.Color(0.8, 0.88, 1);
   function stageColor() { const c = new T.Color(garageSet.studio ? '#ffffff' : stageLights.color); return stageLights.night ? c.multiply(NIGHT_TINT) : c; }
-  function stageRings() {
-    if (!garageSet.rings || stageLights.ringLink !== false) return null;
-    const list = Array.isArray(stageLights.rings) ? stageLights.rings : RING_DEFAULTS();
-    return [0, 1, 2, 3].slice(0, garageSet.rings).map(i => {
+  const RING_NAMES = ['Inner ring', 'Second ring', 'Third ring', 'Outer ring'];
+  function lightPartKey() {
+    const k = stageLights.ceiling;
+    return garageSet.studio && k && k !== 'rings' && garageSet.ceilingParts && garageSet.ceilingParts[k] ? k : '';
+  }
+  function lightParts() {
+    const k = lightPartKey();
+    if (!k) return { key: '', names: RING_NAMES.slice(0, garageSet.rings || 0), linked: stageLights.ringLink !== false, list: Array.isArray(stageLights.rings) ? stageLights.rings : RING_DEFAULTS() };
+    const names = garageSet.ceilingParts[k], st = (stageLights.parts || {})[k] || {};
+    return { key: k, names, linked: names.length > 1 && st.link !== false, list: Array.isArray(st.list) ? st.list : [] };
+  }
+  function stageRings(ringsOnly) {
+    const lp = ringsOnly ? { key: '', names: RING_NAMES.slice(0, garageSet.rings || 0), linked: stageLights.ringLink !== false, list: Array.isArray(stageLights.rings) ? stageLights.rings : RING_DEFAULTS() } : lightParts();
+    if (!lp.names.length || lp.linked) return null;
+    const list = lp.list;
+    return lp.names.map((n, i) => {
       const r = list[i] || { color: '#ffffff', level: 1 }, c = new T.Color(r.color || '#ffffff');
       if (stageLights.night) c.multiply(NIGHT_TINT);
       return { color: '#' + c.getHexString(), level: stageLevel() * Math.max(0, +r.level || 0) };
@@ -436,17 +448,37 @@ window.LiveryPaint3D = function (A) {
   }
   const DISC_LIFT = 1.8;
   const RECT_SHEEN = 1.3, INSIDE_SPAN = [0.08, 0.4], CABIN_LIFT = 0.5, CABIN_FADE = 0.15;
-  const ringSpecU = { rsC: { value: [0, 1, 2, 3].map(() => new T.Vector3()) }, rsAx: { value: [0, 1, 2, 3].map(() => new T.Vector2(1, 0)) }, rsA: { value: [0, 0, 0, 0] }, rsR: { value: [0, 0, 0, 0] }, rsW: { value: [0, 0, 0, 0] }, rsLe: { value: [0, 1, 2, 3].map(() => new T.Vector3()) }, rsN: { value: 0 }, rsK: { value: 0.7 }, rsGain: { value: 1 } };
-  const ringSpecGLSL = 'uniform vec3 rsC[ 4 ], rsLe[ 4 ];\nuniform vec2 rsAx[ 4 ];\nuniform float rsA[ 4 ], rsR[ 4 ], rsW[ 4 ];\nuniform int rsN;\nuniform float rsK, rsGain;\n'
+  const ringSpecU = { rsC: { value: [0, 1, 2, 3].map(() => new T.Vector3()) }, rsAx: { value: [0, 1, 2, 3].map(() => new T.Vector2(1, 0)) }, rsA: { value: [0, 0, 0, 0] }, rsR: { value: [0, 0, 0, 0] }, rsW: { value: [0, 0, 0, 0] }, rsLe: { value: [0, 1, 2, 3].map(() => new T.Vector3()) }, rsN: { value: 0 }, rsK: { value: 0.7 }, rsGain: { value: 1 }, psShape: { value: 0 }, psY: { value: 0 }, psC: { value: new T.Vector2() }, psLe: { value: Array.from({ length: 7 }, () => new T.Vector3()) } };
+  const ringSpecGLSL = 'uniform vec3 rsC[ 4 ], rsLe[ 4 ];\nuniform vec2 rsAx[ 4 ];\nuniform float rsA[ 4 ], rsR[ 4 ], rsW[ 4 ];\nuniform int rsN;\nuniform float rsK, rsGain;\nuniform int psShape;\nuniform float psY;\nuniform vec2 psC;\nuniform vec3 psLe[ 7 ];\n'
     + 'float rsPhi( float x ) { return 0.5 * ( 1.0 + tanh( 0.7978845608 * ( x + 0.044715 * x * x * x ) ) ); }\n'
+    + 'float pBox( vec2 p, vec2 b, float r ) { vec2 q = abs( p ) - b + r; return length( max( q, 0.0 ) ) + min( max( q.x, q.y ), 0.0 ) - r; }\n'
+    + 'float pSeg( vec2 p, vec2 a, vec2 b ) { vec2 pa = p - a, ba = b - a; return length( pa - ba * clamp( dot( pa, ba ) / dot( ba, ba ), 0.0, 1.0 ) ); }\n'
+    + 'float pHex( vec2 p ) { p = abs( p ); return max( p.x, p.x * 0.5 + p.y * 0.8660254 ); }\n'
+    + 'vec4 pCell( vec2 p ) { float s = 1.7320508; vec2 a = vec2( floor( p.x ) + 0.5, ( floor( p.y / s ) + 0.5 ) * s ), b = vec2( floor( p.x + 0.5 ), floor( p.y / s + 0.5 ) * s ); return dot( p - a, p - a ) < dot( p - b, p - b ) ? vec4( p - a, a ) : vec4( p - b, b ); }\n'
+    + 'float pRing( vec2 c ) { float r = c.y / 0.8660254, q = c.x - r * 0.5; return floor( ( abs( q ) + abs( r ) + abs( q + r ) ) * 0.5 + 0.5 ); }\n'
+    + 'vec3 panelD( vec2 p ) { float hw = 0.06, d = 1e9, id = 0.0;\n'
+    + ' if ( psShape == 1 ) { for ( int k = 0; k < 7; k ++ ) { float y = ( float( k ) - 3.0 ) * 0.75; d = min( d, pSeg( p, vec2( - 3.0, y ), vec2( 3.0, y ) ) - hw * 1.4 ); } return vec3( d, hw * 1.4, clamp( floor( p.y / 0.75 + 0.5 ) + 3.0, 0.0, 6.0 ) ); }\n'
+    + ' if ( psShape == 2 ) return vec3( pBox( p, vec2( 2.6, 1.25 ), 0.12 ), 9.0, 0.0 );\n'
+    + ' if ( psShape == 3 ) { for ( int i = 0; i < 3; i ++ ) for ( int j = 0; j < 2; j ++ ) d = min( d, pBox( p - vec2( ( float( i ) - 1.0 ) * 1.8, float( j ) * 1.3 - 0.65 ), vec2( 0.78, 0.52 ), 0.06 ) ); return vec3( d, 9.0, ( p.y < 0.0 ? 0.0 : 3.0 ) + ( p.x < - 0.9 ? 0.0 : p.x > 0.9 ? 2.0 : 1.0 ) ); }\n'
+    + ' if ( psShape == 4 ) { float best = 1e9; for ( int k = 0; k < 4; k ++ ) { float s = 0.65 + float( k ) * 0.6, a = abs( pBox( p, vec2( s * 1.4, s ), 0.3 ) ); if ( a < best ) { best = a; id = float( k ); } } return vec3( best - hw * 1.3, hw * 1.3, id ); }\n'
+    + ' if ( psShape == 5 ) { float j = clamp( floor( p.y / 0.62 + 0.5 ), - 3.0, 3.0 ), u = p.x - ( mod( j, 2.0 ) > 0.5 ? 0.75 : 0.0 ), k = clamp( floor( u / 1.5 + 0.5 ), - 2.0, 2.0 ); return vec3( pBox( vec2( u - k * 1.5, p.y - j * 0.62 ), vec2( 0.55, hw * 1.3 ), hw * 1.3 ), hw * 1.3, j + 3.0 ); }\n'
+    + ' if ( psShape == 6 ) { for ( int k = 0; k < 6; k ++ ) { float a = abs( p.y - ( float( k ) - 2.5 ) * 0.8 - 0.22 * sin( p.x * 1.5 + float( k ) ) ); if ( a < d ) { d = a; id = float( k ); } } return vec3( max( d * 0.85 - hw * 1.2, abs( p.x ) - 3.3 ), hw * 1.2, id ); }\n'
+    + ' if ( psShape == 7 ) { for ( int k = - 2; k <= 2; k ++ ) { float x = float( k ) * 1.25, a = min( pSeg( p, vec2( x + 0.5, 0.0 ), vec2( x - 0.5, 1.7 ) ), pSeg( p, vec2( x + 0.5, 0.0 ), vec2( x - 0.5, - 1.7 ) ) ); if ( a < d ) { d = a; id = float( k + 2 ); } } return vec3( d - hw * 1.2, hw * 1.2, id ); }\n'
+    + ' if ( psShape == 8 ) { vec4 q = pCell( p / 0.95 ); float reg = pHex( p ) - 3.0, r = pRing( q.zw ); id = abs( reg ) < 0.15 ? 3.0 : r <= 1.0 ? 0.0 : r < 2.5 ? 1.0 : 2.0; return vec3( min( max( ( 0.5 - pHex( q.xy ) ) * 0.95 - hw, reg ), abs( reg ) - hw * 1.4 ), hw, id ); }\n'
+    + ' if ( psShape == 9 ) { vec4 q = pCell( p / 1.1 ); return vec3( length( q.zw ) * 1.1 > 2.9 ? 0.3 : ( pHex( q.xy ) - 0.5 ) * 1.1 + hw * 0.8, 9.0, min( 3.0, pRing( q.zw ) ) ); }\n'
+    + ' return vec3( 1e9, 1.0, 0.0 ); }\n'
+    + 'vec3 panelLight( vec3 P, vec3 R, float alpha ) { if ( psShape == 0 || R.y <= 0.02 || P.y >= psY ) return vec3( 0.0 ); float t = ( psY - P.y ) / R.y; vec2 q = P.xz + R.xz * t - psC;'
+    + ' if ( abs( q.x ) > 5.0 || abs( q.y ) > 5.0 ) return vec3( 0.0 ); vec3 dd = panelD( q ); float e = 0.01; vec2 gd = vec2( panelD( q + vec2( e, 0.0 ) ).x, panelD( q + vec2( 0.0, e ) ).x ) - dd.x; vec2 u = length( gd ) > 1e-6 ? normalize( gd ) : vec2( 0.0, 1.0 );'
+    + ' float sinT = length( R.xz ); vec2 rh = sinT > 1e-4 ? R.xz / sinT : vec2( 0.0 ); float ur = dot( u, rh ); float sg = rsK * max( alpha, 0.002 ) * t * sqrt( ur * ur / max( R.y * R.y, 0.0025 ) + 1.0 - ur * ur ); sg = max( sg, t * 0.0015 );'
+    + ' float h = dd.y, c = dd.x + h; return psLe[ int( dd.z + 0.5 ) ] * ( rsPhi( ( c + h ) / sg ) - rsPhi( ( c - h ) / sg ) ) * rsGain; }\n'
     + 'vec3 ringLight( vec3 P, vec3 R, float alpha ) { vec3 sum = vec3( 0.0 ); for ( int k = 0; k < 4; k ++ ) { if ( k >= rsN ) break; vec3 c = rsC[ k ]; if ( R.y <= 0.02 || P.y >= c.y ) continue;'
     + ' float t = ( c.y - P.y ) / R.y; vec3 H = P + R * t; vec2 q = H.xz - c.xz; vec2 ax = rsAx[ k ]; vec2 ay = vec2( - ax.y, ax.x ); float al = dot( q, ax ), pe = dot( q, ay ); float cl = clamp( al, - rsA[ k ], rsA[ k ] );'
     + ' vec2 dv = vec2( al - cl, pe ); float dl = length( dv ); float d = abs( dl - rsR[ k ] ); vec2 u2 = dl > 1e-4 ? dv / dl : vec2( 0.0, 1.0 ); vec2 u = ax * u2.x + ay * u2.y;'
     + ' float sinT = length( R.xz ); vec2 rh = sinT > 1e-4 ? R.xz / sinT : vec2( 0.0 ); float ur = dot( u, rh ); float sg = rsK * max( alpha, 0.002 ) * t * sqrt( ur * ur / max( R.y * R.y, 0.0025 ) + 1.0 - ur * ur ); sg = max( sg, t * 0.0015 );'
     + ' float hw = rsW[ k ] * 0.5; sum += rsLe[ k ] * ( rsPhi( ( d + hw ) / sg ) - rsPhi( ( d - hw ) / sg ) ); } return sum * rsGain; }\n';
   const ringSpecCode = (pos, occ) => '{\nvec3 rsP = ' + pos + ';\nvec3 rsNw = inverseTransformDirection( normal, viewMatrix );\nvec3 rsV = normalize( cameraPosition - rsP );\nfloat rsO = ' + occ + ';\n'
-    + 'reflectedLight.directSpecular += ringLight( rsP, reflect( - rsV, rsNw ), pow2( material.roughness ) ) * F_Schlick( material.specularColor, material.specularF90, saturate( dot( rsNw, rsV ) ) ) * rsO;\n'
-    + '#ifdef USE_CLEARCOAT\n{ vec3 rsNc = inverseTransformDirection( clearcoatNormal, viewMatrix ); clearcoatSpecularDirect += ringLight( rsP, reflect( - rsV, rsNc ), pow2( material.clearcoatRoughness ) ) * F_Schlick( material.clearcoatF0, material.clearcoatF90, saturate( dot( rsNc, rsV ) ) ) * rsO; }\n#endif\n}\n';
+    + 'reflectedLight.directSpecular += ( ringLight( rsP, reflect( - rsV, rsNw ), pow2( material.roughness ) ) + panelLight( rsP, reflect( - rsV, rsNw ), pow2( material.roughness ) ) ) * F_Schlick( material.specularColor, material.specularF90, saturate( dot( rsNw, rsV ) ) ) * rsO;\n'
+    + '#ifdef USE_CLEARCOAT\n{ vec3 rsNc = inverseTransformDirection( clearcoatNormal, viewMatrix ); clearcoatSpecularDirect += ( ringLight( rsP, reflect( - rsV, rsNc ), pow2( material.clearcoatRoughness ) ) + panelLight( rsP, reflect( - rsV, rsNc ), pow2( material.clearcoatRoughness ) ) ) * F_Schlick( material.clearcoatF0, material.clearcoatF90, saturate( dot( rsNc, rsV ) ) ) * rsO; }\n#endif\n}\n';
   const ringSpecPatch = (sh, pos, occ) => {
     if (sh.fragmentShader.includes('ringLight(')) return;
     Object.assign(sh.uniforms, ringSpecU);
@@ -455,6 +487,9 @@ window.LiveryPaint3D = function (A) {
   function ringSpecSync() {
     const rs = garageSet.ringSpec, u = ringSpecU;
     u.rsN.value = rs && garageSet.group ? Math.min(4, rs.geo.length) : 0;
+    const pn = rs && garageSet.group ? rs.panel : null;
+    u.psShape.value = pn ? pn.shape : 0;
+    if (pn) { const p0 = garageSet.group.position; u.psY.value = pn.y + p0.y; u.psC.value.set(p0.x, p0.z); pn.le.forEach((v, k) => { if (k < 7) u.psLe.value[k].copy(v); }); u.rsK.value = garageSet.ringSpecK || 0.7; u.rsGain.value = garageSet.ringSpecGain || 1; }
     if (!u.rsN.value) return;
     const gp = garageSet.group.position;
     rs.geo.forEach((g, i) => { if (i > 3) return; u.rsC.value[i].fromArray(g.c).add(gp); u.rsAx.value[i].fromArray(g.ax); u.rsA.value[i] = g.a; u.rsR.value[i] = g.r; u.rsW.value[i] = g.w; u.rsLe.value[i].copy(rs.le[g.k - 1] || rs.le[0]); });
@@ -476,10 +511,13 @@ window.LiveryPaint3D = function (A) {
   function applyStageLights() {
     envTintSync();
     syncGlow();
+    const panelNow = garageSet.studio ? stageLights.ceiling || 'rings' : '';
     if (garageSet.setLights) garageSet.setLights({ color: '#' + stageColor().getHexString(), level: stageLevel(), rings: stageRings(), night: !!stageLights.night, baseColor: stageLights.color, baseLevel: stageLights.level, strips: stageLights.strips || 'all', floor: stageLights.floor || 'original', walls: stageLights.walls || 'original', ceiling: stageLights.ceiling || 'plain' });
+    if (panelNow !== panelWas) { const first = !panelWas; panelWas = panelNow; if (!first && garageSet.group) placeSet(); }
     applyLook();
     captureQuick();
   }
+  let panelWas = '';
   let shadowsDirty = true;
   const setScene = new T.Scene();
   const setHemi = new T.HemisphereLight(0xffffff, 0x3a3634, 0.5), setSun = new T.DirectionalLight(0xffffff, 1), setFill = new T.DirectionalLight(0xffffff, 0.3);
@@ -860,6 +898,7 @@ window.LiveryPaint3D = function (A) {
       garageSet.strips = r.strips || null;
       garageSet.floorIds = r.floorIds || []; garageSet.wallIds = r.wallIds || [];
       garageSet.ceilings = r.ceilings || null;
+      garageSet.ceilingParts = r.ceilingParts || null;
       roomOptions();
       stageUI();
       placeSet();
@@ -2425,7 +2464,7 @@ window.LiveryPaint3D = function (A) {
     wallSel.innerHTML = opts(garageSet.wallIds, WALL_NAMES);
     wallSel.parentElement.classList.add('hidden');
     ceilSel.innerHTML = Object.entries(garageSet.ceilings || {}).map(([k, n]) => '<option value="' + k + '">' + n + '</option>').join('');
-    ceilSel.parentElement.classList.toggle('hidden', !garageSet.ceilings || !!garageSet.studio);
+    ceilSel.parentElement.classList.toggle('hidden', !garageSet.ceilings);
     ringBox.classList.toggle('hidden', !garageSet.rings);
     ringRows.forEach((row, i) => row.dataset.has = i < (garageSet.rings || 0) ? '1' : '');
     stageUI();
@@ -2506,17 +2545,21 @@ window.LiveryPaint3D = function (A) {
     sceneSel.value = setChoice;
     roomSel.value = stageLights.floor || 'original';
     wallSel.value = stageLights.walls || 'original';
-    ceilSel.value = stageLights.ceiling || 'plain';
+    ceilSel.value = stageLights.ceiling || (garageSet.studio ? 'rings' : 'plain');
     nightBtn.setAttribute('aria-pressed', stageLights.night);
     nightBtn.classList.add('hidden');
     lightLevel.parentElement.classList.toggle('hidden', !garageSet.group);
     wrap.querySelector('.v3light').classList.toggle('v3plain', plainSet());
     wrap.querySelector('.v3plainnote').classList.toggle('hidden', !plainSet());
-    const linked = stageLights.ringLink !== false, rings = Array.isArray(stageLights.rings) ? stageLights.rings : RING_DEFAULTS();
+    const lp = lightParts(), linked = lp.linked, rings = lp.list;
+    ringBox.classList.toggle('hidden', !lp.names.length);
     ringLink.checked = linked;
+    ringLink.parentElement.classList.toggle('hidden', lp.names.length < 2);
+    ringLink.parentElement.querySelector('.v3rlt').textContent = lp.key ? 'Same for all' : 'Same for all rings';
     lightColor.parentElement.classList.toggle('hidden', !garageSet.group || !!garageSet.studio || (!!garageSet.rings && !linked));
     ringRows.forEach((row, i) => {
-      row.classList.toggle('hidden', linked || !row.dataset.has);
+      row.classList.toggle('hidden', linked || i >= lp.names.length);
+      row.querySelector('.v3rn').textContent = lp.names[i] || '';
       const r = rings[i] || { color: '#ffffff', level: 1 }, cIn = row.querySelector('.v3rc'), bIn = row.querySelector('.v3rb');
       if (cIn !== document.activeElement) cIn.value = r.color || '#ffffff';
       bIn.value = r.level == null ? 1 : r.level;
@@ -2536,13 +2579,27 @@ window.LiveryPaint3D = function (A) {
     });
   }
   lightColor.addEventListener('input', () => setStageLights({ color: lightColor.value }));
+  function setPartStore(k, t) {
+    const all = { ...(stageLights.parts || {}) };
+    all[k] = { ...(all[k] || {}), ...t };
+    setStageLights({ parts: all });
+  }
   function setRing(i, t) {
+    const lp = lightParts();
+    if (lp.key) {
+      const list = lp.names.map((n, j) => ({ color: stageLights.color, level: 1, ...(lp.list[j] || {}) }));
+      list[i] = { ...list[i], ...t };
+      setPartStore(lp.key, { list });
+      return;
+    }
     const rings = (Array.isArray(stageLights.rings) ? stageLights.rings : RING_DEFAULTS()).map(r => ({ ...r }));
     rings[i] = { ...(rings[i] || { color: '#ffffff', level: 1 }), ...t };
     setStageLights({ rings });
   }
   ringLink.addEventListener('change', () => {
-    if (ringLink.checked) setStageLights({ ringLink: true });
+    const k = lightPartKey();
+    if (k) setPartStore(k, { link: ringLink.checked });
+    else if (ringLink.checked) setStageLights({ ringLink: true });
     else {
       const was = Array.isArray(stageLights.rings) ? stageLights.rings : null;
       const fresh = !was || was.every(r => (r.color || '#ffffff') === '#ffffff' && (r.level == null || r.level === 1));
@@ -3044,7 +3101,7 @@ window.LiveryPaint3D = function (A) {
   const stripDepthMat = new T.ShaderMaterial({
     uniforms: ringSpecU, side: T.DoubleSide,
     vertexShader: 'varying vec3 vW;varying vec3 vN;void main(){vec4 w=modelMatrix*vec4(position,1.0);vW=w.xyz;vN=mat3(modelMatrix)*normal;gl_Position=projectionMatrix*viewMatrix*w;}',
-    fragmentShader: '#include <packing>\n' + ringSpecGLSL + 'varying vec3 vW;varying vec3 vN;void main(){vec3 N=normalize(vN);vec3 V=normalize(cameraPosition-vW);if(dot(N,V)<0.0)N=-N;vec3 L=ringLight(vW,reflect(-V,N),0.0036);if(max(L.r,max(L.g,L.b))<0.2*rsGain*max(rsLe[0].r,max(rsLe[0].g,rsLe[0].b)))discard;gl_FragColor=packDepthToRGBA(gl_FragCoord.z);}'
+    fragmentShader: '#include <packing>\n' + ringSpecGLSL + 'varying vec3 vW;varying vec3 vN;void main(){vec3 N=normalize(vN);vec3 V=normalize(cameraPosition-vW);if(dot(N,V)<0.0)N=-N;vec3 L=ringLight(vW,reflect(-V,N),0.0036)+panelLight(vW,reflect(-V,N),0.0036);vec3 Lr=psShape>0?psLe[0]:rsLe[0];if(max(L.r,max(L.g,L.b))<0.2*rsGain*max(Lr.r,max(Lr.g,Lr.b)))discard;gl_FragColor=packDepthToRGBA(gl_FragCoord.z);}'
   });
   function dofDepth() {
     const bg = setScene.background;
@@ -3077,7 +3134,7 @@ window.LiveryPaint3D = function (A) {
     for (const m of cut) { m.material = m.userData.keepD; m.layers.disable(3); }
     const panes = depthPanes;
     panes.length = 0;
-    if (ringSpecU.rsN.value > 0) {
+    if (ringSpecU.rsN.value > 0 || ringSpecU.psShape.value > 0) {
       for (const m of meshes) if (m.userData.glass && m.visible) panes.push(m);
       for (const g of glassOverlays) if (g.visible) panes.push(g);
     }
@@ -3422,7 +3479,7 @@ window.LiveryPaint3D = function (A) {
       stageLights = loadLights('showroom', LIGHT_DEFAULTS); garageSet.rings = sr.rings || 0;
       sr.setLights({ color: '#' + stageColor().getHexString(), level: stageLevel(), rings: stageRings(), floor: stageLights.floor || 'original', walls: stageLights.walls || 'original' });
       const col0 = stageColor();
-      const lights = { color: [col0.r, col0.g, col0.b], level: stageLevel(), rings: (stageRings() || []).map(r => { const c = new T.Color(r.color); return { color: [c.r, c.g, c.b], level: r.level }; }) };
+      const lights = { color: [col0.r, col0.g, col0.b], level: stageLevel(), rings: (stageRings(true) || []).map(r => { const c = new T.Color(r.color); return { color: [c.r, c.g, c.b], level: r.level }; }) };
       stageLights = keepLights; garageSet.rings = keepRings;
       blendRoom = { blender: { spot: sr.blender.spot, turn: sr.blender.turn, room: () => sr.blender.room() }, lights };
       const job0 = blendRoom.blender.room();
@@ -3461,7 +3518,7 @@ window.LiveryPaint3D = function (A) {
         width, height, samples: blendOpts.samples, noise: blendOpts.noise, spot: blendRoom.blender.spot, turn: blendRoom.blender.turn, room: blendRoom.blender.room ? blendRoom.blender.room() : null,
         group: space ? spot : garageSet.group.position.toArray(), model: model.matrixWorld.elements.slice(),
         camera: { position: camera.position.toArray(), quaternion: camera.quaternion.toArray(), fov },
-        lights: blendRoom.lights || { color: [col.r, col.g, col.b], level: stageLevel(), rings: (stageRings() || []).map(r => { const c = new T.Color(r.color); return { color: [c.r, c.g, c.b], level: r.level }; }) },
+        lights: blendRoom.lights || { color: [col.r, col.g, col.b], level: stageLevel(), rings: (stageRings(true) || []).map(r => { const c = new T.Color(r.color); return { color: [c.r, c.g, c.b], level: r.level }; }) },
         finish: { metal: f[0] / 255, rough: Math.max(0.04, f[1] / 255), coat: (1 - f[2] / 255) * Math.max(0, Math.min(1, 1.4 - f[1] / 90)) },
         solidParts: meshes.filter(m => m.userData.sunDepthMat && m.userData.gltfPart).map(m => m.userData.gltfPart),
         body, glass, cut, layers: layers.filter(i => !meshes.some(m => m.userData.body && !m.userData.layer && m.userData.gltfMat === i)), bodyGlass: bodyGlassU.bodyGlassOn.value > 0.5,

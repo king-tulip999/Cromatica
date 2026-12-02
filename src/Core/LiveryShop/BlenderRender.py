@@ -773,6 +773,71 @@ def studio_ring(scene, index, ring, group, sky_fix):
     holder.data.materials.append(mat)
 
 
+def studio_panel(scene, panel, group, sky_fix):
+    import base64
+    path = os.path.join(os.path.dirname(os.path.abspath(ARGS[0])), 'panel.png')
+    with open(path, 'wb') as f:
+        f.write(base64.b64decode(panel['mask']))
+    image = bpy.data.images.load(path)
+    image.colorspace_settings.name = 'Non-Color'
+    half, y = float(panel['half']), float(panel['y'])
+    corners = [(-half, -half), (half, -half), (half, half), (-half, half)]
+    mesh = bpy.data.meshes.new('Graphica studio panel')
+    mesh.from_pydata([(group[0] + x, -(group[2] + z), group[1] + y) for x, z in corners], [], [(0, 1, 2, 3)])
+    uv = mesh.uv_layers.new(name='UVMap')
+    for loop in mesh.loops:
+        x, z = corners[loop.vertex_index]
+        uv.data[loop.index].uv = ((x + half) / (2.0 * half), (z + half) / (2.0 * half))
+    mesh.update()
+    holder = bpy.data.objects.new('Graphica studio panel', mesh)
+    scene.collection.objects.link(holder)
+    mat = bpy.data.materials.new('Graphica studio panel')
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    nodes.clear()
+    out = nodes.new('ShaderNodeOutputMaterial')
+    smooth = nodes.new('ShaderNodeTexImage')
+    smooth.image = image
+    smooth.interpolation = 'Linear'
+    exact = nodes.new('ShaderNodeTexImage')
+    exact.image = image
+    exact.interpolation = 'Closest'
+    cover = nodes.new('ShaderNodeSeparateColor')
+    which = nodes.new('ShaderNodeSeparateColor')
+    links.new(smooth.outputs['Color'], cover.inputs['Color'])
+    links.new(exact.outputs['Color'], which.inputs['Color'])
+    total = None
+    for k, light in enumerate(panel.get('parts') or []):
+        pick = nodes.new('ShaderNodeMath')
+        pick.operation = 'COMPARE'
+        pick.inputs[1].default_value = k * 32.0 / 255.0
+        pick.inputs[2].default_value = 8.0 / 255.0
+        links.new(which.outputs['Green'], pick.inputs[0])
+        scale = nodes.new('ShaderNodeVectorMath')
+        scale.operation = 'SCALE'
+        scale.inputs[0].default_value = [float(v) * m * STUDIO_RING for v, m in zip(light[:3], sky_fix)]
+        links.new(pick.outputs['Value'], scale.inputs['Scale'])
+        if total is None:
+            total = scale.outputs['Vector']
+        else:
+            add = nodes.new('ShaderNodeVectorMath')
+            add.operation = 'ADD'
+            links.new(total, add.inputs[0])
+            links.new(scale.outputs['Vector'], add.inputs[1])
+            total = add.outputs['Vector']
+    glow = nodes.new('ShaderNodeEmission')
+    glow.inputs['Strength'].default_value = 1.0
+    if total is not None:
+        links.new(total, glow.inputs['Color'])
+    clear = nodes.new('ShaderNodeBsdfTransparent')
+    blend = nodes.new('ShaderNodeMixShader')
+    links.new(cover.outputs['Red'], blend.inputs[0])
+    links.new(clear.outputs['BSDF'], blend.inputs[1])
+    links.new(glow.outputs['Emission'], blend.inputs[2])
+    links.new(blend.outputs['Shader'], out.inputs['Surface'])
+    holder.data.materials.append(mat)
+
+
 def build_studio(scene):
     for ob in list(bpy.data.objects):
         bpy.data.objects.remove(ob, do_unlink=True)
@@ -866,6 +931,8 @@ def build_studio(scene):
     group = [float(v) for v in JOB['group'][:3]]
     for index, ring in enumerate(studio.get('rings') or []):
         studio_ring(scene, index, ring, group, sky_fix)
+    if studio.get('panel'):
+        studio_panel(scene, studio['panel'], group, sky_fix)
 
 
 SPACE_STARS = ((40.0, 2.2, 0.85, 1.5), (90.0, 1.5, 0.94, 0.7))
