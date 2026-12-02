@@ -1106,7 +1106,7 @@ function drawBody(c,L,spec,whole){
  const sc=spec?specColor(L):null,w=L.w,h=L.h,fillOf=(cw,ch)=>sc||grad(c,L,cw,ch);
  c.globalAlpha=whole?1:L.opacity;c.strokeStyle=sc||C(L.stroke);c.lineJoin='round';c.lineCap='round';c.lineWidth=L.sw;
  const shadow=on=>{if(on&&L.sh&&!spec){c.shadowColor=hexA(C(L.shc),L.sha);c.shadowBlur=L.shb*k;c.shadowOffsetX=L.shx*k;c.shadowOffsetY=L.shy*k}else{c.shadowColor='rgba(0,0,0,0)';c.shadowBlur=0;c.shadowOffsetX=0;c.shadowOffsetY=0}};
- if(L.type==='image'){const im=imgs[L.src];if(im&&im.naturalWidth){shadow(true);c.drawImage(sc?tinted(im,sc,'i'+L.src):L.tint?tinted(im,C(L.fill),'i'+L.src):L.recolor?(thumbing?recoloredSmall(im,L.src):recolored(im,L.src)):thumbing&&smallImg.get(im)||im,-w/2,-h/2,w,h);shadow(false)}}
+ if(L.type==='image'){const im=imgs[L.src];if(im&&im.naturalWidth){shadow(true);c.drawImage(sc?tinted(im,sc,'i'+L.src):L.tint?tinted(im,C(L.fill),'i'+L.src):L.recolor?(thumbing?recoloredSmall(im,L.src):recolored(im,L.src)):thumbing&&smallImg.get(im)||fitImg(im,Math.abs(w)*k,Math.abs(h)*k),-w/2,-h/2,w,h);shadow(false)}}
  else if(L.type==='text'&&L.arc){wantFont(L);arcText(c,L,sc,shadow)}
  else if(L.type==='text'){
   wantFont(L);const{t,tw,th,sx,sy,ox,oy}=textFit(c,L);
@@ -1235,7 +1235,16 @@ function pixelShare(d,w,h){
  for(let y=0;y<N;y++){const row=Math.min(h-1,Math.floor((y+.5)*h/N))*w;for(let x=0;x<N;x++){const i=(row+Math.min(w-1,Math.floor((x+.5)*w/N)))*4;if(d[i+3]<128)continue;seen++;const a=[d[i],d[i+1],d[i+2]].sort((p,q)=>q-p);if(a[0]>=120&&a[1]<=80)pure++}}
  return seen?pure/seen:0;
 }
-const colourMaskSeen=new WeakMap(),smallImg=new WeakMap();
+const colourMaskSeen=new WeakMap(),smallImg=new WeakMap(),fitImgs=new WeakMap();
+/* Big pictures drawn much smaller than their own size (a 4096 decal at a third of the sheet) are drawn from a halved copy that is
+   still at least as big as it shows: the full picture would be re-sent to the graphics card on every frame of a drag once memory is tight. */
+function fitImg(im,dw,dh){
+ const nw=im.naturalWidth,nh=im.naturalHeight;if(!nw||!nh||nw*nh<1<<20||typeof createImageBitmap!=='function'||!(im instanceof HTMLImageElement||im instanceof ImageBitmap))return im;
+ const r=Math.max(dw/nw,dh/nh);let s=0;while(s<5&&r*2**(s+1)<=1)s++;if(!s)return im;
+ let m=fitImgs.get(im);if(!m){m=new Map();fitImgs.set(im,m)}
+ if(!m.has(s)){const e={bmp:null};m.set(s,e);createImageBitmap(im,{resizeWidth:Math.max(1,Math.ceil(nw/2**s)),resizeHeight:Math.max(1,Math.ceil(nh/2**s)),resizeQuality:'high'}).then(b=>{e.bmp=b},()=>{})}
+ for(let t=s;t>0;t--){const e=m.get(t);if(e&&e.bmp)return e.bmp}return im;
+}
 function isColourMask(src){
  let v=colourMaskSeen.get(src);if(v!==undefined)return v;
  v=maskShare(src._share!==undefined?src:smallImg.get(src)||src)>=.9;colourMaskSeen.set(src,v);return v;
@@ -1523,7 +1532,7 @@ function drawFrameNow(){
 }
 
 /* ---------- history & storage ---------- */
-let hist=[],hi=-1,storeT=null,openSnap=null,histT=0;const histSaved=new Set(),HIST_KEEP=60,HIST_SAVE_MB=200;
+let hist=[],hi=-1,storeT=null,openSnap=null,openCar=null,openAssets=null,sessionStored=false,sessionChecked=false,histT=0;const histSaved=new Set(),HIST_KEEP=60,HIST_SAVE_MB=200;
 const docData=()=>({S,base:doc.base,layers:doc.layers,groups:doc.groups,guides:doc.guides,fin:doc.fin,fonts:doc.fonts,clearBase:doc.clearBase,wheel:doc.wheel,wheelFin:doc.wheelFin,team:doc.team});
 const snap=()=>JSON.stringify(docData(),(k,v)=>k[0]==='_'?undefined:v);
 function commit(sync=true){docGen++;for(const g in doc.groups)if(!doc.layers.some(l=>l.group===g))delete doc.groups[g];for(const l of doc.layers)if(l.group&&!doc.groups[l.group])doc.groups[l.group]={name:doc.layers.some(x=>x.group===l.group&&x.name==='Number')?'Number':l.name,open:false,opacity:1,blend:'normal',hidden:false};const s0=hi>=0?hist[hi]:null,s1=snap();hist=hist.slice(0,hi+1);hlab=hlab.slice(0,hi+1);hist.push(s1);hlab.push({a:s0,b:s1});labelsSoon();if(hist.length>200){hist.shift();hlab.shift()}hi=hist.length-1;trimHist();prune();store();ui();if(sync)scheduleSync();if(doc.layers.some(isProj))projSoon()}
@@ -1591,9 +1600,14 @@ function prune(){
 }
 function usedAssets(){const o={};for(const l of doc.layers){if((l.type==='image'||l.type==='paint'||isProj(l))&&assets[l.src])o[l.src]=assets[l.src];if(l.mask&&assets[l.mask])o[l.mask]=assets[l.mask];if(l.decal&&assets[l.decal.src])o[l.decal.src]=assets[l.decal.src]}for(const f of doc.fonts)if(assets['font:'+f])o['font:'+f]=assets['font:'+f];const used=new Set(doc.layers.filter(l=>l.type==='text').map(l=>l.font));for(const id in assets){const m=/^font:(.*)\|\d+i?$/.exec(id);if(m&&used.has(m[1]))o[id]=assets[id]}return o}
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&storeT)store(0)});
-window.graphicaFlush=async()=>{if(!started)return true;if(nudgeT){clearTimeout(nudgeT);nudgeT=null;commit()}clearTimeout(storeT);storeT=null;await assetsReady();await saveProject();clearTimeout(histT);try{await storeHist()}catch(e){}return true};
-window.graphicaChanged=()=>started&&openSnap!==null&&snap()!==openSnap;
-window.graphicaRevert=()=>{if(!started||openSnap===null||snap()===openSnap)return;if(nudgeT){clearTimeout(nudgeT);nudgeT=null}restore(openSnap);commit(false);return true};
+window.graphicaFlush=async()=>{if(!started)return false;if(nudgeT){clearTimeout(nudgeT);nudgeT=null;commit()}clearTimeout(storeT);storeT=null;await assetsReady();await saveProject();clearTimeout(histT);try{await storeHist()}catch(e){}const changed=window.graphicaChanged();if(changed&&!sessionStored&&sessionChecked&&hostInfo?.run){try{await kv('session-open',{run:hostInfo.run,snap:openSnap,car:openCar,assets:openAssets||{}});sessionStored=true}catch(e){}}return changed};
+async function resumeSession(){
+ if(sessionChecked||openSnap===null||!hostInfo)return;sessionChecked=true;
+ try{const o=await kv('session-open');if(o&&o.run===hostInfo.run&&typeof o.snap==='string'){for(const id in o.assets||{})if(!(id in assets))assets[id]=o.assets[id];openSnap=o.snap;openCar=o.car||openCar;openAssets=o.assets||{};sessionStored=true}else if(o)await kvDel(['session-open'])}catch(e){}
+ window.graphicaReady=true;
+}
+window.graphicaChanged=()=>started&&openSnap!==null&&(snap()!==openSnap||openCar!==null&&curCar()!==openCar);
+window.graphicaRevert=()=>{if(!window.graphicaChanged())return;if(nudgeT){clearTimeout(nudgeT);nudgeT=null}if(openCar!==null&&curCar()!==openCar)setCar(openCar);restore(openSnap);commit(false);return true};
 function storeHistSoon(){clearTimeout(histT);histT=setTimeout(()=>{histT=0;storeHist().catch(()=>{})},4000)}
 function histRefs(list){const r=new Set();for(const st of list)for(const id of refsOf(st))r.add(id);for(const id of[...r]){let v=assets[id];while(isDelta(v)&&!r.has(v.next)){r.add(v.next);v=assets[v.next]}}return r}
 async function storeHist(){
@@ -2302,7 +2316,10 @@ function strokeBox(){const s=stroke;if(!s||s.mask)return null;const b=s.tbox;s.t
 let shapeDrag3d=false;function shapeDrag(on){shapeDrag3d=on;if(!on)dragLast=null}
 let penLast=null,penGen=-1;
 function penBox(){if(!PEN_TOOLS.has(tool)){penLast=null;return null}let b=null;if(penPts&&penPts.length){b=[Infinity,Infinity,-Infinity,-Infinity];for(const p of penPts)for(const[ox,oy]of[[0,0],[p[2]||0,p[3]||0],[p[4]||0,p[5]||0]]){const x=p[0]+ox,y=p[1]+oy;b[0]=Math.min(b[0],x);b[1]=Math.min(b[1],y);b[2]=Math.max(b[2],x);b[3]=Math.max(b[3],y)}b[0]-=64;b[1]-=64;b[2]+=64;b[3]+=64}const was=penLast,gen=penGen;penLast=b;penGen=docGen;if(gen!==docGen)return null;if(!was&&!b)return[];if(!was)return b;if(!b)return was;return[Math.min(was[0],b[0]),Math.min(was[1],b[1]),Math.max(was[2],b[2]),Math.max(was[3],b[3])]}
-function dragBox(){const d=drag;if(!shapeDrag3d&&(!d||!d.moved||NOT_SHAPE_DRAGS.has(d.mode))){dragLast=null;return null}const b=boxOf(sels);if(!isFinite(b[0])){dragLast=null;return null}if(seam==='x'&&v3&&v3.ready()){for(const L of sels){const m=!fixed(L)&&acrossCar(L);if(m)for(const[x,y]of corners({...L,...m})){b[0]=Math.min(b[0],x);b[1]=Math.min(b[1],y);b[2]=Math.max(b[2],x);b[3]=Math.max(b[3],y)}}}else if(seam==='x'){const l=S-b[2],r=S-b[0];b[0]=Math.min(b[0],l);b[2]=Math.max(b[2],r)}const pad=Math.max(48,(b[2]-b[0]+b[3]-b[1])*.08);b[0]-=pad;b[1]-=pad;b[2]+=pad;b[3]+=pad;const was=dragLast;dragLast=b.slice();return was?[Math.min(was[0],b[0]),Math.min(was[1],b[1]),Math.max(was[2],b[2]),Math.max(was[3],b[3])]:null}
+function dragBox(){const d=drag;if(!shapeDrag3d&&(!d||!d.moved||NOT_SHAPE_DRAGS.has(d.mode))){dragLast=null;return null}const b=dragArea();if(!b){dragLast=null;return null}let was=dragLast;dragLast=b.slice();
+ if(!was&&d&&d.mode==='move'&&d.st){const now=d.st.map(s=>[s.L,s.L.x,s.L.y]);for(const s of d.st){s.L.x=s.x;s.L.y=s.y}try{was=dragArea()}finally{for(const[L,x,y]of now){L.x=x;L.y=y}}}
+ return was?[Math.min(was[0],b[0]),Math.min(was[1],b[1]),Math.max(was[2],b[2]),Math.max(was[3],b[3])]:null}
+function dragArea(){const b=boxOf(sels);if(!isFinite(b[0]))return null;if(seam==='x'&&v3&&v3.ready()){for(const L of sels){const m=!fixed(L)&&acrossCar(L);if(m)for(const[x,y]of corners({...L,...m})){b[0]=Math.min(b[0],x);b[1]=Math.min(b[1],y);b[2]=Math.max(b[2],x);b[3]=Math.max(b[3],y)}}}else if(seam==='x'){const l=S-b[2],r=S-b[0];b[0]=Math.min(b[0],l);b[2]=Math.max(b[2],r)}const pad=Math.max(48,(b[2]-b[0]+b[3]-b[1])*.08);b[0]-=pad;b[1]-=pad;b[2]+=pad;b[3]+=pad;return b}
 function strokeEndBox(peek){const b=endBox;if(!peek)endBox=null;return b}function warmBrush(){try{const N=512,a=document.createElement('canvas'),b=document.createElement('canvas');a.width=a.height=b.width=b.height=N;const x=a.getContext('2d'),y=b.getContext('2d');const g=x.createRadialGradient(N/2,N/2,4,N/2,N/2,40);g.addColorStop(0,'rgba(34,224,255,.8)');g.addColorStop(1,'rgba(34,224,255,0)');x.fillStyle=g;x.beginPath();x.arc(N/2,N/2,40,0,TAU);x.fill();y.save();y.beginPath();y.rect(100,100,200,200);y.clip();y.globalAlpha=1;y.globalCompositeOperation='source-over';y.clearRect(0,0,N,N);y.drawImage(a,0,0,N,N);y.globalAlpha=.6;y.drawImage(a,0,0);y.globalCompositeOperation='destination-out';y.drawImage(a,0,0);y.restore();x.drawImage(b,100,100,64,64,0,0,64,64);y.getImageData(0,0,1,1);x.getImageData(0,0,1,1);a.width=b.width=0}catch(e){}}setTimeout(warmBrush,1500);
 let paintAt=0;const painting=()=>!!stroke||performance.now()-paintAt<1200;
 const pendingPng=new Map();
@@ -3064,7 +3081,7 @@ function applyHost(m){
  hostInfo=m;memBudget(m.ramGb);document.querySelectorAll('.hostOnly').forEach(e=>e.classList.remove('hidden'));document.querySelectorAll('.webOnly').forEach(e=>e.classList.add('hidden'));
  let want='';try{want=JSON.parse(localStorage.getItem('liveryshop-opts')||'{}').carDir||''}catch(e){}
  const sel=$('#carDir'),carSortName=n=>String(n).replace(/^\(L\) /,''),cars=[...(m.cars||[])].sort((a,b)=>carSortName(a.name).localeCompare(carSortName(b.name)));sel.innerHTML=cars.map(c=>`<option value="${esc(c.dir)}" data-cls="${esc(c.cls||'')}">${esc(c.name)}</option>`).join('');
- sel.value=cars.some(c=>c.dir===want)?want:(m.car||cars[0]?.dir||'');
+ sel.value=cars.some(c=>c.dir===want)?want:(m.car||cars[0]?.dir||'');if(openCar===null)openCar=sel.value;resumeSession();
  if(!$('#cust').value.trim()&&m.id){$('#cust').value=String(m.id);saveOpts()}
  $('#syncB').textContent='Save to iRacing';
  if(!m.paintFolder)syncUI('iRacing\'s Documents folder wasn\'t found. Is iRacing installed?',true);
@@ -3766,7 +3783,7 @@ carUI();teamUI();setTool('select');showTab('layer');ui();
  if(saved&&saved.layers&&saved.layers.length){try{loadProject(saved,false);loaded=true}catch(e){}}
  if(loaded){try{await loadHist(saved)}catch(e){}}
  if(!loaded){commit(false);draw();if(hostInfo?.sample)sampleDesign()}
- openSnap=snap();
+ openSnap=snap();openAssets=usedAssets();if(hostInfo)openCar=curCar();resumeSession();
  if(HOST){openStart();return}
  if(loaded||hostInfo?.sample)return;
  let done=false;try{done=localStorage.getItem('liveryshop-setup')==='1'}catch(e){}

@@ -464,12 +464,12 @@ def film(raw, path):
     image.save()
 
 
-def wheel_mask(index, masks):
+def wheel_mask(index, masks, name='wheelmask'):
     data = masks.get(str(index))
     if not data:
         return None
     import base64
-    path = os.path.join(os.path.dirname(os.path.abspath(ARGS[0])), 'wheelmask%d.png' % int(index))
+    path = os.path.join(os.path.dirname(os.path.abspath(ARGS[0])), '%s%d.png' % (name, int(index)))
     with open(path, 'wb') as f:
         f.write(base64.b64decode(data))
     image = bpy.data.images.load(path)
@@ -601,7 +601,7 @@ def finish_wheel(mat, node, tex, mask, finish):
         node.inputs['Coat Roughness'].default_value = 0.06
 
 
-def tint_wheels(indices, color, masks, finish):
+def tint_wheels(indices, color, masks, finish, finish_masks=None):
     if not indices or not (color or finish):
         return
     import numpy as np
@@ -611,8 +611,7 @@ def tint_wheels(indices, color, masks, finish):
         return t * t * (3.0 - 2.0 * t)
 
     done, loaded = {}, {}
-    for index in indices:
-        mat = bpy.data.materials.get('graphica_m%d' % int(index))
+    for index, mat in [(i, bpy.data.materials.get(name % int(i))) for i in indices for name in ('graphica_m%d', 'graphica_s%d')]:
         node = principled(mat)
         if node is None:
             continue
@@ -652,7 +651,7 @@ def tint_wheels(indices, color, masks, finish):
         if color and key in done:
             tex.image = done[key]
         if finish:
-            finish_wheel(mat, node, tex, mask, finish)
+            finish_wheel(mat, node, tex, wheel_mask(index, finish_masks or {}, 'wheelfinish') or mask, finish)
 
 
 def add_mirrors(scene, to_room):
@@ -1179,7 +1178,7 @@ def main():
             elif original is not None:
                 see_through(mat, node, original, 1.01 if kind == 'glass' else 0.5, clip=kind == 'cut')
 
-    tint_wheels(JOB.get('wheels') or [], JOB.get('wheelColor'), JOB.get('wheelMasks') or {}, JOB.get('wheelFinish'))
+    tint_wheels(JOB.get('wheels') or [], JOB.get('wheelColor'), JOB.get('wheelMasks') or {}, JOB.get('wheelFinish'), JOB.get('wheelFinishMasks') or {})
     mirrors = add_mirrors(scene, frame @ matrix(JOB['model']))
     add_camera_light(scene, frame, added + mirrors)
 

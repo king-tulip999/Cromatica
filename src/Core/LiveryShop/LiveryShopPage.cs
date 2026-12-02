@@ -126,27 +126,78 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
 
     private static readonly TimeSpan SuspendAfter = TimeSpan.FromSeconds(2), CloseAfter = TimeSpan.FromMinutes(3), FlushLimit = TimeSpan.FromSeconds(3);
 
+    private bool _changedAtFlush;
+
     public async Task FlushAsync()
     {
         if (_web?.CoreWebView2 is not { } core) return;
         try
         {
             if (_suspended) { _suspended = false; core.Resume(); }
-            var call = core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", "{\"expression\":\"window.graphicaFlush ? window.graphicaFlush() : true\",\"awaitPromise\":true}");
+            var call = core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", "{\"expression\":\"window.graphicaFlush ? window.graphicaFlush() : false\",\"awaitPromise\":true,\"returnByValue\":true}");
             _ = call.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
-            await Task.WhenAny(call, Task.Delay(FlushLimit));
+            if (await Task.WhenAny(call, Task.Delay(FlushLimit)) == call && call.IsCompletedSuccessfully) _changedAtFlush = FlushSaysChanged(call.Result);
         }
         catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException) { }
     }
-    public async Task<bool> ConfirmQuitAsync()
+
+    internal static bool FlushSaysChanged(string reply)
     {
-        if (_app.Config.Ui.DesignQuitAskOff || _web?.CoreWebView2 is not { } core || Window.GetWindow(this) is not MainWindow window || !window.IsVisible) return true;
         try
         {
-            if (_suspended) { _suspended = false; core.Resume(); }
-            if (await core.ExecuteScriptAsync("window.graphicaChanged ? window.graphicaChanged() : false") != "true") return true;
+            using var parsed = JsonDocument.Parse(reply);
+            return parsed.RootElement.TryGetProperty("result", out var result) && result.TryGetProperty("value", out var value) && value.ValueKind == JsonValueKind.True;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException) { return true; }
+        catch (JsonException) { return false; }
+    }
+
+    public async Task<bool> ConfirmQuitAsync()
+    {
+        if (_app.Config.Ui.DesignQuitAskOff || Application.Current.MainWindow is not MainWindow window) return true;
+        bool open = _web?.CoreWebView2 is not null;
+        if (open ? !await PageSaysChangedAsync() : !_changedAtFlush) return true;
+        if (!window.IsVisible || window.WindowState == WindowState.Minimized) window.ShowFromTray(null);
+        int choice = await AskKeepAsync(window);
+        if (choice == 2)
+        {
+            if (_web?.CoreWebView2 is null)
+            {
+                window.Navigate(LiveryShopPlugin.PageKey);
+                if (!await EditorReadyAsync()) return true;
+            }
+            await RunAsync("window.graphicaRevert && window.graphicaRevert()");
+        }
+        return choice != 0;
+    }
+
+    private async Task<bool> PageSaysChangedAsync()
+    {
+        if (_web?.CoreWebView2 is { } core && _suspended) { _suspended = false; core.Resume(); }
+        return await RunAsync("window.graphicaChanged ? window.graphicaChanged() : false") == "true";
+    }
+
+    private static readonly TimeSpan ReadyLimit = TimeSpan.FromSeconds(30), ReadyPoll = TimeSpan.FromMilliseconds(200);
+
+    private async Task<bool> EditorReadyAsync()
+    {
+        var until = DateTime.UtcNow + ReadyLimit;
+        while (DateTime.UtcNow < until)
+        {
+            if (await RunAsync("window.graphicaReady === true") == "true") return true;
+            await Task.Delay(ReadyPoll);
+        }
+        return false;
+    }
+
+    private async Task<string?> RunAsync(string script)
+    {
+        if (_web?.CoreWebView2 is not { } core) return null;
+        try { return await core.ExecuteScriptAsync(script); }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException) { return null; }
+    }
+
+    private async Task<int> AskKeepAsync(MainWindow window)
+    {
         int choice = 0;
         var card = window.DialogCard("Keep this session's changes?",
             $"{AppIdentity.Name} saves your design as you work, so it opens exactly like this next time, and Undo still works after reopening. Nothing is sent to iRacing until you save there.", out var buttons, width: 480);
@@ -165,12 +216,7 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         var shown = window.ShowModal(card);
         keep.Focus();
         await shown;
-        if (choice == 2)
-        {
-            try { await core.ExecuteScriptAsync("window.graphicaRevert && window.graphicaRevert()"); }
-            catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException) { }
-        }
-        return choice != 0;
+        return choice;
     }
 
     private DispatcherTimer? _park;
@@ -859,6 +905,8 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
     private static string? Text(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
+    private static readonly string RunId = Guid.NewGuid().ToString("N");
+
     private static object HostInfo(bool demo)
     {
         var (member, car) = IracingPaint.Recent();
@@ -869,6 +917,7 @@ internal sealed class LiveryShopPage : UserControl, IPage, ITitleTools, IFullWid
         {
             type = "host",
             id = member,
+            run = RunId,
             car,
             paintFolder = IracingPaint.Folder,
             versions = !demo,

@@ -106,10 +106,10 @@
 
   function place(input) {
     const r = input.getBoundingClientRect(), w = box.offsetWidth, ht = box.offsetHeight, gap = 6;
-    let top = r.bottom + gap;
-    if (top + ht > innerHeight - 8) top = Math.max(8, r.top - gap - ht);
-    box.style.left = clamp(r.left, 8, innerWidth - w - 8) + 'px';
-    box.style.top = top + 'px';
+    let left = r.right + gap;
+    if (left + w > innerWidth - 8) left = r.left - gap - w;
+    box.style.left = clamp(left, 8, innerWidth - w - 8) + 'px';
+    box.style.top = clamp(r.top + r.height / 2 - ht / 2, 8, Math.max(8, innerHeight - ht - 8)) + 'px';
   }
 
   function open(input) {

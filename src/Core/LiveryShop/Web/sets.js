@@ -18,7 +18,11 @@ window.LiverySets = function (T, renderer, changed) {
       + call[0]
       + '\t\t#if defined( USE_SHADOWMAP ) && ( NUM_SPOT_LIGHT_SHADOWS > 0 ) && defined( SHADOWMAP_TYPE_PCF )\n'
       + '\t\tfloat rsh = rectAreaLight.color.r + rectAreaLight.color.g + rectAreaLight.color.b > 0.0 ? rshS[ i % NUM_SPOT_LIGHT_SHADOWS ] : 1.0;\n'
+      + '\t\t#if defined( WHEEL_SHADOW_LIFT ) && !defined( CAR_PAINT )\n'
+      + '\t\treflectedLight.directDiffuse = rdD + ( reflectedLight.directDiffuse - rdD ) * mix( rsh, 1.0, WHEEL_SHADOW_LIFT * inWheelRim( vOccW ) );\n'
+      + '\t\t#else\n'
       + '\t\treflectedLight.directDiffuse = rdD + ( reflectedLight.directDiffuse - rdD ) * rsh;\n'
+      + '\t\t#endif\n'
       + '\t\treflectedLight.directSpecular = rdS + ( reflectedLight.directSpecular - rdS ) * rsh;\n'
       + '\t\t#elif defined( FLOOR_VIS )\n'
       + '\t\treflectedLight.directDiffuse = rdD + ( reflectedLight.directDiffuse - rdD ) * floorVis;\n'
@@ -524,8 +528,10 @@ window.LiverySets = function (T, renderer, changed) {
     waves: { name: 'Wave tubes', parts: pNames('Wave', 6), f: (x, y, hw) => { let d = 1e9; for (let k = 0; k < 6; k++) d = Math.min(d, Math.abs(y - (k - 2.5) * 0.8 - 0.22 * Math.sin(x * 1.5 + k)) * 0.85); return Math.max(d - hw * 1.2, Math.abs(x) - 3.3); }, part: (x, y) => pNear(6, k => Math.abs(y - (k - 2.5) * 0.8 - 0.22 * Math.sin(x * 1.5 + k))) },
     chevrons: { name: 'Chevrons', parts: pNames('Chevron', 5), f: (x, y, hw) => { let d = 1e9; for (let k = -2; k <= 2; k++) { const cx = k * 1.25; d = Math.min(d, pSeg(x, y, cx + 0.5, 0, cx - 0.5, 1.7), pSeg(x, y, cx + 0.5, 0, cx - 0.5, -1.7)); } return d - hw * 1.2; }, part: (x, y) => pNear(5, k => { const cx = (k - 2) * 1.25; return Math.min(pSeg(x, y, cx + 0.5, 0, cx - 0.5, 1.7), pSeg(x, y, cx + 0.5, 0, cx - 0.5, -1.7)); }) },
     honeycomb: { name: 'Honeycomb', parts: ['Center', 'Middle', 'Outer', 'Frame'], f: (x, y, hw) => { const c = 0.95, [lx, ly] = pCell(x / c, y / c), d = (0.5 - pHex(lx, ly)) * c - hw, reg = pHex(x, y) - 3; return Math.min(Math.max(d, reg), Math.abs(reg) - hw * 1.4); }, part: (x, y) => { if (Math.abs(pHex(x, y) - 3) < 0.15) return 3; const [, , cx, cy] = pCell(x / 0.95, y / 0.95), r = pRing(cx, cy); return r <= 1 ? 0 : r === 2 ? 1 : 2; } },
-    hextiles: { name: 'Hex tiles', parts: ['Center', 'Inner ring', 'Middle ring', 'Outer ring'], f: (x, y, hw) => { const c = 1.1, [lx, ly, cx, cy] = pCell(x / c, y / c); return Math.hypot(cx, cy) * c > 2.9 ? 0.3 : (pHex(lx, ly) - 0.5) * c + hw * 0.8; }, part: (x, y) => { const [, , cx, cy] = pCell(x / 1.1, y / 1.1); return Math.min(3, pRing(cx, cy)); } }
+    hextiles: { name: 'Hex tiles', parts: ['Center', 'Inner ring', 'Middle ring', 'Outer ring'], f: (x, y, hw) => { const c = 1.1, [lx, ly, cx, cy] = pCell(x / c, y / c); return Math.hypot(cx, cy) > 3.1 ? 0.3 : (pHex(lx, ly) - 0.5) * c + hw * 0.8; }, part: (x, y) => { const [, , cx, cy] = pCell(x / 1.1, y / 1.1); return Math.min(3, pRing(cx, cy)); } }
   };
+  const RING_SHAPE = { f: (x, y, hw) => { let d = 1e9; for (const r of STUDIO_RINGS) d = Math.min(d, Math.abs(pSeg(x, y, -r.a, 0, r.a, 0) - r.r) - hw * 1.2); return d; }, part: (x, y) => pNear(STUDIO_RINGS.length, k => Math.abs(pSeg(x, y, -STUDIO_RINGS[k].a, 0, STUDIO_RINGS[k].a, 0) - STUDIO_RINGS[k].r)) };
+  const ceilingShape = id => id === 'rings' || !PANELS[id] ? RING_SHAPE : PANELS[id].f ? PANELS[id] : { f: () => 1, part: () => 0 };
   const PANEL_PARTS = 7;
   function panelRaster(id) {
     const f = PANELS[id].f, part = PANELS[id].part, np = PANELS[id].parts.length, n = PANEL_RES, px = 2 * PANEL_HALF / n, B = PANEL_BLOCK, nb = n / B, bs = B * px, reach = bs * 0.75 + px;
@@ -919,7 +925,7 @@ window.LiverySets = function (T, renderer, changed) {
     return Promise.resolve({
       group: g, light: null, view: { yaw: 2.44, pitch: 0.08 }, reflect: 0, floorRough: 0, bloom: [0, 0], sink: 0, sealed: true, lift: 0, night: false,
       setLights, ceilingSoon: (id, done) => panelSoon(PANELS[id] ? id : 'rings', done), fitCar, dispose, occluders: [], carLights, beams: false, fog: null, floor: null, floorIds: [], wallIds: [], tone: null,
-      carDiffuse: 1, carInside: STUDIO.inside, carSpec: CAR_SPEC, carSharp: CAR_SHARP, glassSpec: GLASS_SPEC, rings: ringGeo.length, ringSpec, ceilings: Object.fromEntries(Object.entries(PANELS).map(([k, p]) => [k, p.name])), ceilingParts: partNames, ringSpecK: RING_SPEC_K, ringSpecGain: RING_SPEC_GAIN,
+      carDiffuse: 1, carInside: STUDIO.inside, carSpec: CAR_SPEC, carSharp: CAR_SHARP, glassSpec: GLASS_SPEC, rings: ringGeo.length, ringSpec, ceilings: Object.fromEntries(Object.entries(PANELS).map(([k, p]) => [k, p.name])), ceilingParts: partNames, ceilingShape, ringSpecK: RING_SPEC_K, ringSpecGain: RING_SPEC_GAIN,
       mirrors: [], reflectors: [], panels: null, filmic: true, blender: null, studio: true,
       room: { r: 40, y1: 30, yaw: 0, home: false }, exposure: [STUDIO.exposure], vignette: STUDIO.vignette,
       studioJob: () => ({ cal: STUDIO.cal, sky: STUDIO.sky, horizon: STUDIO.horizon, ground: STUDIO.ground, floorAlbedo: STUDIO.floorAlbedo, tint: lightTint.toArray(), level: lightK, rings: panel ? [] : ringGeo.map((r, i) => ({ c: r.c, a: r.a, r: r.r, w: r.w, light: ringLe[i].toArray() })), panel: panel ? { y: PANEL_Y, half: PANEL_HALF, mask: panelPng(), parts: partLe.slice(0, panel.np).map(v => v.toArray()) } : null })

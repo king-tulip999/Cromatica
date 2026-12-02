@@ -28,6 +28,7 @@ window.LiveryPaint3D = function (A) {
   function carAoShading() {
     const C = T.ShaderChunk;
     if (C.aomap_fragment.includes('CAR_AO')) return;
+    C.metalnessmap_fragment = C.metalnessmap_fragment.replace('metalnessFactor *= texelMetalness.b;', '#ifdef SHINE_RED\n\tmetalnessFactor *= texelMetalness.r;\n#else\n\tmetalnessFactor *= texelMetalness.b;\n#endif');
     C.color_pars_vertex += '\n#ifdef CAR_AO\nattribute float carAo;\nvarying float vCarAo;\n#endif\n';
     C.color_vertex += '\n#ifdef CAR_AO\nvCarAo = carAo;\n#endif\n';
     C.color_pars_fragment += '\n#ifdef CAR_AO\nvarying float vCarAo;\n#endif\n';
@@ -59,7 +60,8 @@ window.LiveryPaint3D = function (A) {
     + '<label class="w">Light brightness<input type="range" class="v3lb" min="0.2" max="1.6" step="0.01"></label>'
     + '<label class="v3lcrow">Light color<input type="color" class="v3lc"></label>'
     + '<div class="w v3rings hidden" style="grid-column:1/-1"><label class="chk"><input type="checkbox" class="v3rlink"><span class="v3rlt">Same for all rings</span></label>'
-    + ['Inner ring', 'Second ring', 'Third ring', 'Outer ring', '', '', ''].map((n, i) => '<label class="w v3rrow"><span class="v3rn">' + n + '</span><input type="range" class="v3rb" data-ring="' + i + '" min="0" max="2" step="0.01"><input type="color" class="v3rc" data-ring="' + i + '"></label>').join('')
+    + '<div class="v3cmap"><canvas class="v3cm" aria-label="Ceiling lights"></canvas><input type="color" class="v3cmc" tabindex="-1" aria-hidden="true"></div>'
+    + '<div class="f v3pkx hidden"><span class="v3pkn"></span><label class="w">Brightness<input type="range" class="v3pkb" min="0" max="2" step="0.01"></label></div>'
     + '</div>'
     + '<label class="chk w"><input type="checkbox" class="v3clon">Camera light</label>'
     + '<label class="w">Camera light brightness<input type="range" class="v3cl" min="0.2" max="2" step="0.01"></label>'
@@ -452,8 +454,11 @@ window.LiveryPaint3D = function (A) {
   }
   const DISC_LIFT = 1.8;
   const RECT_SHEEN = 1.3, INSIDE_SPAN = [0.08, 0.4], CABIN_LIFT = 0.5, CABIN_FADE = 0.15;
-  const ringSpecU = { rsC: { value: [0, 1, 2, 3].map(() => new T.Vector3()) }, rsAx: { value: [0, 1, 2, 3].map(() => new T.Vector2(1, 0)) }, rsA: { value: [0, 0, 0, 0] }, rsR: { value: [0, 0, 0, 0] }, rsW: { value: [0, 0, 0, 0] }, rsLe: { value: [0, 1, 2, 3].map(() => new T.Vector3()) }, rsN: { value: 0 }, rsK: { value: 0.7 }, rsGain: { value: 1 }, psShape: { value: 0 }, psY: { value: 0 }, psC: { value: new T.Vector2() }, psLe: { value: Array.from({ length: 7 }, () => new T.Vector3()) } };
-  const ringSpecGLSL = 'uniform vec3 rsC[ 4 ], rsLe[ 4 ];\nuniform vec2 rsAx[ 4 ];\nuniform float rsA[ 4 ], rsR[ 4 ], rsW[ 4 ];\nuniform int rsN;\nuniform float rsK, rsGain;\nuniform int psShape;\nuniform float psY;\nuniform vec2 psC;\nuniform vec3 psLe[ 7 ];\n'
+  const WHEEL_ZONES = 6, WHEEL_ZONE_GROW = { inboard: 0.6, up: 0.15, around: 0.1 }, WHEEL_FILL = 0.1, WHEEL_SHADOW_LIFT = 0.7, WHEEL_FILL_SPEC = 2, WHEEL_RIM_SPEC = 1, WHEEL_RIM_SPEC_OCC = 6, WHEEL_RIM = [0.68, 0.04], WHEEL_FILL_DEPTH = 0.12, WHEEL_FILL_DEEP = 0.3;
+  const ringSpecU = { rsC: { value: [0, 1, 2, 3].map(() => new T.Vector3()) }, rsAx: { value: [0, 1, 2, 3].map(() => new T.Vector2(1, 0)) }, rsA: { value: [0, 0, 0, 0] }, rsR: { value: [0, 0, 0, 0] }, rsW: { value: [0, 0, 0, 0] }, rsLe: { value: [0, 1, 2, 3].map(() => new T.Vector3()) }, rsN: { value: 0 }, rsK: { value: 0.7 }, rsGain: { value: 1 }, psShape: { value: 0 }, psY: { value: 0 }, psC: { value: new T.Vector2() }, psLe: { value: Array.from({ length: 7 }, () => new T.Vector3()) }, whN: { value: 0 }, whMin: { value: Array.from({ length: WHEEL_ZONES }, () => new T.Vector3()) }, whMax: { value: Array.from({ length: WHEEL_ZONES }, () => new T.Vector3()) }, whCMin: { value: Array.from({ length: WHEEL_ZONES }, () => new T.Vector3()) }, whCMax: { value: Array.from({ length: WHEEL_ZONES }, () => new T.Vector3()) }, whAx: { value: Array.from({ length: WHEEL_ZONES }, () => new T.Vector3()) }, whOut: { value: Array.from({ length: WHEEL_ZONES }, () => new T.Vector3()) }, whInv: { value: new T.Matrix4() } };
+  const ringSpecGLSL = 'uniform vec3 rsC[ 4 ], rsLe[ 4 ];\nuniform vec2 rsAx[ 4 ];\nuniform float rsA[ 4 ], rsR[ 4 ], rsW[ 4 ];\nuniform int rsN;\nuniform float rsK, rsGain;\nuniform int psShape;\nuniform float psY;\nuniform vec2 psC;\nuniform vec3 psLe[ 7 ];\nuniform int whN;\nuniform vec3 whMin[ ' + WHEEL_ZONES + ' ], whMax[ ' + WHEEL_ZONES + ' ], whCMin[ ' + WHEEL_ZONES + ' ], whCMax[ ' + WHEEL_ZONES + ' ], whAx[ ' + WHEEL_ZONES + ' ], whOut[ ' + WHEEL_ZONES + ' ];\nuniform mat4 whInv;\n'
+    + 'float inWheel( vec3 p ) { vec3 q = ( whInv * vec4( p, 1.0 ) ).xyz; for ( int k = 0; k < ' + WHEEL_ZONES + '; k ++ ) { if ( k >= whN ) break; if ( all( greaterThanEqual( q, whMin[ k ] ) ) && all( lessThanEqual( q, whMax[ k ] ) ) ) return 1.0; } return 0.0; }\n'
+    + 'float inWheelRim( vec3 p ) { vec3 q = ( whInv * vec4( p, 1.0 ) ).xyz; for ( int k = 0; k < ' + WHEEL_ZONES + '; k ++ ) { if ( k >= whN ) break; if ( all( greaterThanEqual( q, whCMin[ k ] ) ) && all( lessThanEqual( q, whCMax[ k ] ) ) ) { vec3 c = ( whCMin[ k ] + whCMax[ k ] ) * 0.5, h = max( ( whCMax[ k ] - whCMin[ k ] ) * 0.5, vec3( 1e-4 ) ); float r = length( ( q - c ) / h * ( 1.0 - whAx[ k ] ) ), depth = ( whOut[ k ].x - dot( q, whAx[ k ] ) ) * whOut[ k ].y; return mix( ' + WHEEL_FILL_DEEP.toFixed(3) + ', 1.0, 1.0 - smoothstep( 0.0, whOut[ k ].z, depth ) ) * ( 1.0 - smoothstep( ' + (WHEEL_RIM[0] - WHEEL_RIM[1]).toFixed(3) + ', ' + (WHEEL_RIM[0] + WHEEL_RIM[1]).toFixed(3) + ', r ) ); } } return 0.0; }\n'
     + 'float rsPhi( float x ) { return 0.5 * ( 1.0 + tanh( 0.7978845608 * ( x + 0.044715 * x * x * x ) ) ); }\n'
     + 'float pBox( vec2 p, vec2 b, float r ) { vec2 q = abs( p ) - b + r; return length( max( q, 0.0 ) ) + min( max( q.x, q.y ), 0.0 ) - r; }\n'
     + 'float pSeg( vec2 p, vec2 a, vec2 b ) { vec2 pa = p - a, ba = b - a; return length( pa - ba * clamp( dot( pa, ba ) / dot( ba, ba ), 0.0, 1.0 ) ); }\n'
@@ -480,16 +485,18 @@ window.LiveryPaint3D = function (A) {
     + ' vec2 dv = vec2( al - cl, pe ); float dl = length( dv ); float d = abs( dl - rsR[ k ] ); vec2 u2 = dl > 1e-4 ? dv / dl : vec2( 0.0, 1.0 ); vec2 u = ax * u2.x + ay * u2.y;'
     + ' float sinT = length( R.xz ); vec2 rh = sinT > 1e-4 ? R.xz / sinT : vec2( 0.0 ); float ur = dot( u, rh ); float sg = rsK * max( alpha, 0.002 ) * t * sqrt( ur * ur / max( R.y * R.y, 0.0025 ) + 1.0 - ur * ur ); sg = max( sg, t * 0.0015 );'
     + ' float hw = rsW[ k ] * 0.5; sum += rsLe[ k ] * ( rsPhi( ( d + hw ) / sg ) - rsPhi( ( d - hw ) / sg ) ); } return sum * rsGain; }\n';
-  const ringSpecCode = (pos, occ) => '{\nvec3 rsP = ' + pos + ';\nvec3 rsNw = inverseTransformDirection( normal, viewMatrix );\nvec3 rsV = normalize( cameraPosition - rsP );\nfloat rsO = ' + occ + ';\n'
-    + 'reflectedLight.directSpecular += ( ringLight( rsP, reflect( - rsV, rsNw ), pow2( material.roughness ) ) + panelLight( rsP, reflect( - rsV, rsNw ), pow2( material.roughness ) ) ) * F_Schlick( material.specularColor, material.specularF90, saturate( dot( rsNw, rsV ) ) ) * rsO;\n'
-    + '#ifdef USE_CLEARCOAT\n{ vec3 rsNc = inverseTransformDirection( clearcoatNormal, viewMatrix ); clearcoatSpecularDirect += ( ringLight( rsP, reflect( - rsV, rsNc ), pow2( material.clearcoatRoughness ) ) + panelLight( rsP, reflect( - rsV, rsNc ), pow2( material.clearcoatRoughness ) ) ) * F_Schlick( material.clearcoatF0, material.clearcoatF90, saturate( dot( rsNc, rsV ) ) ) * rsO; }\n#endif\n}\n';
+  const ringSpecCode = (pos, occ) => '{\nvec3 rsP = ' + pos + ';\nvec3 rsNw = inverseTransformDirection( normal, viewMatrix );\nvec3 rsV = normalize( cameraPosition - rsP );\nfloat rsO = ' + occ + ';\nfloat rsRub = rsO;\n#if !defined( CAR_PAINT ) && !defined( CAR_GLASS )\nrsRub = ' + WHEEL_RIM_SPEC.toFixed(3) + ' * inWheelRim( rsP ) * pow( rsO, ' + WHEEL_RIM_SPEC_OCC.toFixed(1) + ' );\n#endif\n'
+    + 'reflectedLight.directSpecular += ( ringLight( rsP, reflect( - rsV, rsNw ), pow2( material.roughness ) ) + panelLight( rsP, reflect( - rsV, rsNw ), pow2( material.roughness ) ) ) * F_Schlick( material.specularColor, material.specularF90, saturate( dot( rsNw, rsV ) ) ) * rsRub;\n'
+    + '#ifdef USE_CLEARCOAT\n{ vec3 rsNc = inverseTransformDirection( clearcoatNormal, viewMatrix ); clearcoatSpecularDirect += ( ringLight( rsP, reflect( - rsV, rsNc ), pow2( material.clearcoatRoughness ) ) + panelLight( rsP, reflect( - rsV, rsNc ), pow2( material.clearcoatRoughness ) ) ) * F_Schlick( material.clearcoatF0, material.clearcoatF90, saturate( dot( rsNc, rsV ) ) ) * rsRub; }\n#endif\n}\n';
   const ringSpecPatch = (sh, pos, occ) => {
     if (sh.fragmentShader.includes('ringLight(')) return;
     Object.assign(sh.uniforms, ringSpecU);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + ringSpecGLSL).replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + ringSpecCode(pos, occ));
   };
   function ringSpecSync() {
-    const rs = garageSet.ringSpec, u = ringSpecU;
+    const rs = garageSet.ringSpec, u = ringSpecU, zones = model && model.userData.wheelZones;
+    u.whN.value = zones ? Math.min(WHEEL_ZONES, zones.length) : 0;
+    if (u.whN.value) { u.whInv.value.copy(model.matrixWorld).invert(); for (let i = 0; i < u.whN.value; i++) { u.whMin.value[i].copy(zones[i].min); u.whMax.value[i].copy(zones[i].max); u.whCMin.value[i].copy(zones[i].core.min); u.whCMax.value[i].copy(zones[i].core.max); u.whAx.value[i].set(zones[i].axle === 'x' ? 1 : 0, zones[i].axle === 'y' ? 1 : 0, zones[i].axle === 'z' ? 1 : 0); u.whOut.value[i].copy(zones[i].out); } }
     u.rsN.value = rs && garageSet.group ? Math.min(4, rs.geo.length) : 0;
     const pn = rs && garageSet.group ? rs.panel : null;
     u.psShape.value = pn ? pn.shape : 0;
@@ -511,6 +518,7 @@ window.LiveryPaint3D = function (A) {
       .replace('#include <envmap_physical_pars_fragment>', T.ShaderChunk.envmap_physical_pars_fragment.split('roughnessToMip( roughness )').join('roughnessToMip( roughness * carSharp )')
         .split('reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );').join('reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );\nif ( envBoxOn > 0.5 ) reflectVec = envBoxDir( ' + pos + ', reflectVec );'));
   };
+  const wheelFillU = { value: new T.Color(0, 0, 0) };
   const envTintU = { value: new T.Vector3(1, 1, 1) }, envLit = { room: false, from: new T.Color(), to: new T.Color(), k: 1 };
   // Ceiling lights switch like real studio lights: a new shape makes the old ceiling light dim out, the shape swaps
   // while it's dark and the new one glows up; Night ramps the brightness and tint instead of jumping. Only the
@@ -963,6 +971,7 @@ window.LiveryPaint3D = function (A) {
       garageSet.floorIds = r.floorIds || []; garageSet.wallIds = r.wallIds || [];
       garageSet.ceilings = r.ceilings || null;
       garageSet.ceilingParts = r.ceilingParts || null;
+      garageSet.ceilingShape = r.ceilingShape || null;
       roomOptions();
       stageUI();
       placeSet();
@@ -1029,6 +1038,7 @@ window.LiveryPaint3D = function (A) {
   function stageLight() { return stageColor().multiplyScalar(stageLevel()); }
   function envTintSync() {
     const t = envTintU.value;
+    if (garageSet.group) wheelFillU.value.copy(stageLight()).multiplyScalar(WHEEL_FILL); else wheelFillU.value.setRGB(0, 0, 0);
     if (!envLit.room || !garageSet.group) { t.set(1, 1, 1); return; }
     const cur = stageLight(), shown = envLit.from.clone().lerp(envLit.to, envLit.k), f = (c, w) => w > 1e-4 ? Math.min(8, c / w) : 1;
     t.set(f(cur.r, shown.r), f(cur.g, shown.g), f(cur.b, shown.b));
@@ -1275,17 +1285,18 @@ window.LiveryPaint3D = function (A) {
   function occCompile(sh) {
     sh.uniforms.envOccOn = occUni;
     sh.uniforms.carEnvTint = envTintU;
+    sh.uniforms.wheelFill = wheelFillU;
     sh.uniforms.carDiffuse = carDiffuseU;
     sh.uniforms.carInside = carInsideU;
     sh.uniforms.camCabin = cabinU;
     sharpEnv(sh, 'vOccW');
     ringSpecPatch(sh, 'vOccW', '( gl_FrontFacing ? vEnvOcc.x : vEnvOcc.y )');
-    if (!sh.fragmentShader.startsWith('#define NO_RECT_SPEC')) sh.fragmentShader = '#define NO_RECT_SPEC\n#define RECT_SHEEN ' + RECT_SHEEN.toFixed(3) + '\n' + sh.fragmentShader;
+    if (!sh.fragmentShader.startsWith('#define NO_RECT_SPEC')) sh.fragmentShader = '#define NO_RECT_SPEC\n#define RECT_SHEEN ' + RECT_SHEEN.toFixed(3) + '\n#define WHEEL_SHADOW_LIFT ' + WHEEL_SHADOW_LIFT.toFixed(3) + '\n#define WHEEL_FILL_SPEC ' + WHEEL_FILL_SPEC.toFixed(3) + '\n' + sh.fragmentShader;
     sh.uniforms.carSpec = carSpecU;
     Object.assign(sh.uniforms, occPixU);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 envOcc;\nvarying vec2 vEnvOcc;\nvarying vec3 vOccW;\nvarying vec3 vOccN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvEnvOcc = envOcc;\nvOccW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;\nvOccN = mat3( modelMatrix ) * objectNormal;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vEnvOcc;\nvarying vec3 vOccN;\nuniform float envOccOn;\nuniform vec3 carEnvTint;\nuniform float carDiffuse;\nuniform float carInside;\nuniform float carSpec;\nuniform float camCabin;\n' + occPixGLSL)
-      .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n#if defined( RE_IndirectDiffuse )\niblIrradiance *= carEnvTint * carDiffuse;\n#ifdef INSIDE_PART\nfloat insideK = mix( carInside, 1.0, smoothstep( INSIDE_LO, INSIDE_HI, vEnvOcc.x ) );\niblIrradiance *= insideK;\nirradiance *= insideK;\n#endif\n#endif\n#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )\nradiance *= carEnvTint;\n#ifdef USE_CLEARCOAT\nclearcoatRadiance *= carEnvTint;\n#endif\n#endif\n{\nbool eoFront = gl_FrontFacing;\nfloat eoSelf = pow( clamp( eoFront ? vEnvOcc.x : vEnvOcc.y, 0.001, 1.0 ), 0.75 );\nvec3 eoG = normalize( vOccN ) * ( eoFront ? 1.0 : -1.0 );\nfloat eoP = occFloorPix( vOccW, inverseTransformDirection( normal, viewMatrix ), eoG );\nif ( !( eoP >= 0.0 && eoP <= 1.0 ) ) eoP = 1.0;\nfloat eo = mix(1.0, pow( max( eoSelf * eoP, 1e-4 ), 1.0 - camCabin ), envOccOn);\nvec3 eoAlb = clamp( diffuseColor.rgb, 0.0, 1.0 );\nvec3 eoA = 2.0404 * eoAlb - 0.3324, eoB = -4.7951 * eoAlb + 0.6417, eoC = 2.7552 * eoAlb + 0.6903;\nvec3 eoD = max( vec3( eo ), ( ( eo * eoA + eoB ) * eo + eoC ) * eo );\n#if defined( RE_IndirectDiffuse )\nirradiance *= eoD;\niblIrradiance *= eoD;\n#endif\n#if defined( RE_IndirectSpecular )\n{\nvec3 eoN = inverseTransformDirection( normal, viewMatrix );\nvec3 eoR = reflect( normalize( vOccW - cameraPosition ), eoN );\nfloat eoS = mix( 1.0, eoSelf, envOccOn );\nradiance *= eoS * mix( carSpec, 1.0, smoothstep( 0.15, 0.45, roughnessFactor ) );\nclearcoatRadiance *= eoS * carSpec;\n}\n#endif\n}');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vEnvOcc;\nvarying vec3 vOccN;\nuniform float envOccOn;\nuniform vec3 carEnvTint;\nuniform vec3 wheelFill;\nuniform float carDiffuse;\nuniform float carInside;\nuniform float carSpec;\nuniform float camCabin;\n' + occPixGLSL)
+      .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n#if defined( RE_IndirectDiffuse )\niblIrradiance *= carEnvTint * carDiffuse;\n#ifdef INSIDE_PART\nfloat insideK = mix( carInside, 1.0, smoothstep( INSIDE_LO, INSIDE_HI, vEnvOcc.x ) );\niblIrradiance *= insideK;\nirradiance *= insideK;\n#endif\n#endif\n#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )\nradiance *= carEnvTint;\n#ifdef USE_CLEARCOAT\nclearcoatRadiance *= carEnvTint;\n#endif\n#endif\n{\nbool eoFront = gl_FrontFacing;\nfloat eoSelf = pow( clamp( eoFront ? vEnvOcc.x : vEnvOcc.y, 0.001, 1.0 ), 0.75 );\nvec3 eoG = normalize( vOccN ) * ( eoFront ? 1.0 : -1.0 );\nfloat eoP = occFloorPix( vOccW, inverseTransformDirection( normal, viewMatrix ), eoG );\nif ( !( eoP >= 0.0 && eoP <= 1.0 ) ) eoP = 1.0;\n#ifndef CAR_PAINT\neoP = mix( eoP, 1.0, inWheel( vOccW ) );\n#endif\nfloat eo = mix(1.0, pow( max( eoSelf * eoP, 1e-4 ), 1.0 - camCabin ), envOccOn);\nvec3 eoAlb = clamp( diffuseColor.rgb, 0.0, 1.0 );\nvec3 eoA = 2.0404 * eoAlb - 0.3324, eoB = -4.7951 * eoAlb + 0.6417, eoC = 2.7552 * eoAlb + 0.6903;\nvec3 eoD = max( vec3( eo ), ( ( eo * eoA + eoB ) * eo + eoC ) * eo );\n#if defined( RE_IndirectDiffuse )\nirradiance *= eoD;\niblIrradiance *= eoD;\n#endif\n#if defined( RE_IndirectSpecular )\n{\nvec3 eoN = inverseTransformDirection( normal, viewMatrix );\nvec3 eoR = reflect( normalize( vOccW - cameraPosition ), eoN );\nfloat eoS = mix( 1.0, eoSelf, envOccOn );\nradiance *= eoS * mix( carSpec, 1.0, smoothstep( 0.15, 0.45, roughnessFactor ) );\nclearcoatRadiance *= eoS * carSpec;\n}\n#endif\n}\n#ifndef CAR_PAINT\n{\nfloat wfIn = inWheelRim( vOccW );\n#if defined( RE_IndirectDiffuse )\niblIrradiance += wheelFill * wfIn;\n#endif\n#if defined( RE_IndirectSpecular )\nradiance += wheelFill * ( WHEEL_FILL_SPEC * wfIn );\n#endif\n}\n#endif');
   }
   const floorVisU = { floorVisMap: { value: occFloorRT.texture }, panelVisMap: { value: panelVisRT.texture }, floorVisSpan: occFloorMat.uniforms.fspan, floorVisOc: occDU.oc, carC: { value: new T.Vector3() }, carH: { value: new T.Vector3() } };
   function floorVisPatch(m) {
@@ -1941,7 +1952,7 @@ window.LiveryPaint3D = function (A) {
   tex.colorSpace = T.NoColorSpace;
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   const bodyMat = new T.MeshPhysicalMaterial({ map: tex, side: T.DoubleSide, clearcoatRoughness: 0.06 });
-  bodyMat.defines = { ...bodyMat.defines, DECODE_VIDEO_TEXTURE: '' };
+  bodyMat.defines = { ...bodyMat.defines, DECODE_VIDEO_TEXTURE: '', CAR_PAINT: '' };
   const bodyGlassU = { bodyGlassMap: { value: null }, bodyGlassOn: { value: 0 } };
   let wheelParts = [], wheelMats = [], wheelHex = null, wheelSwapT = 0, wheelFin = null, wheelFinKey = '';
   const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -2002,6 +2013,7 @@ window.LiveryPaint3D = function (A) {
     if (!mat.isMeshPhysicalMaterial) {
       mat = new T.MeshPhysicalMaterial();
       T.MeshStandardMaterial.prototype.copy.call(mat, orig);
+      mat.defines = { ...(orig.defines || {}) };
       mat.clearcoat = 0; mat.clearcoatRoughness = 0.06;
       for (const m of meshes) {
         if (m.userData.orig === orig) m.userData.orig = mat;
@@ -2024,17 +2036,17 @@ window.LiveryPaint3D = function (A) {
     maskTex.magFilter = maskTex.minFilter = T.LinearFilter;
     maskTex.channel = map.channel; maskTex.flipY = map.flipY; maskTex.offset.copy(map.offset); maskTex.repeat.copy(map.repeat);
     maskTex.needsUpdate = true;
-    const part = { mat, k, mask, maskTex, canvas, ctx, tex, src: ctx.getImageData(0, 0, w, h), out: ctx.createImageData(w, h), uni: { wheelMask: { value: maskTex }, wheelOn: { value: 0 }, wheelRough: { value: 0.5 }, wheelMetal: { value: 0 } } };
+    const part = { mat, k, mask, finMask, maskTex, canvas, ctx, tex, src: ctx.getImageData(0, 0, w, h), out: ctx.createImageData(w, h), uni: { wheelMask: { value: maskTex }, wheelOn: { value: 0 }, wheelRough: { value: 0.5 }, wheelMetal: { value: 0 } } };
     wheelShade(part);
     return part;
   }
-  async function wheelMaskPngs() {
+  async function wheelMaskPngs(key = 'mask') {
     const out = {};
     for (const part of wheelParts) {
       const w = part.canvas.width, h = part.canvas.height, c = document.createElement('canvas');
       c.width = w; c.height = h;
       const cx = c.getContext('2d'), img = cx.createImageData(w, h);
-      for (let i = 0; i < part.mask.length; i++) { const v = part.mask[i]; img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255; }
+      for (let i = 0; i < part[key].length; i++) { const v = part[key][i]; img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255; }
       cx.putImageData(img, 0, 0);
       const png = await new Promise(ok => c.toBlob(ok, 'image/png'));
       out[part.k] = await new Promise(ok => { const rd = new FileReader(); rd.onload = () => ok(String(rd.result).split(',')[1]); rd.readAsDataURL(png); });
@@ -2148,6 +2160,45 @@ window.LiveryPaint3D = function (A) {
     }
     for (const h of hubs) if (h.inner >= RIM_EDGE_MIN && h.inner < 1) h.rim = h.inner;
     return hubs;
+  }
+  function tyreBoxes(list) {
+    const out = [], p = new T.Vector3(), size = new T.Vector3();
+    for (const m of list) {
+      const box = new T.Box3().setFromObject(m);
+      box.getSize(size);
+      const pos = m.geometry && m.geometry.attributes.position;
+      if (Math.max(size.x, size.y, size.z) < 1.2 || !pos) { out.push(box); continue; }
+      const c = box.getCenter(new T.Vector3()), corners = [0, 1, 2, 3].map(() => new T.Box3());
+      m.updateMatrixWorld(true);
+      for (let i = 0; i < pos.count; i++) { p.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld); corners[(p.x > c.x ? 1 : 0) + (p.z > c.z ? 2 : 0)].expandByPoint(p); }
+      for (const q of corners) if (!q.isEmpty()) out.push(q);
+    }
+    return out;
+  }
+  function wheelZones(root, boxes) {
+    const merged = [];
+    for (const b of boxes) {
+      const hit = merged.find(m => m.intersectsBox(b));
+      if (hit) hit.union(b); else merged.push(b.clone());
+    }
+    root.updateMatrixWorld(true);
+    const inv = root.matrixWorld.clone().invert(), size = new T.Vector3(), up = new T.Vector3(0, 1, 0).transformDirection(inv);
+    const upAxis = ['x', 'y', 'z'].reduce((a, b) => (Math.abs(up[b]) > Math.abs(up[a]) ? b : a));
+    const local = merged.slice(0, WHEEL_ZONES).map(b => b.applyMatrix4(inv)), mid = new T.Vector3();
+    for (const b of local) mid.add(b.getCenter(new T.Vector3()).divideScalar(local.length));
+    return local.map(z => {
+      const s = z.getSize(size), d = Math.max(s.x, s.y, s.z), core = z.clone();
+      const axle = s.x <= s.y && s.x <= s.z ? 'x' : s.y <= s.z ? 'y' : 'z';
+      const side = (z.min[axle] + z.max[axle]) / 2 >= mid[axle] ? 1 : -1;
+      const out = new T.Vector3(side > 0 ? z.max[axle] : z.min[axle], side, d * WHEEL_FILL_DEPTH);
+      for (const ax of ['x', 'y', 'z']) {
+        if (ax === axle) { z.min[ax] -= d * WHEEL_ZONE_GROW.inboard; z.max[ax] += d * WHEEL_ZONE_GROW.inboard; core.min[ax] = z.min[ax]; core.max[ax] = z.max[ax]; }
+        else if (ax === upAxis) { if (up[ax] > 0) z.max[ax] += d * WHEEL_ZONE_GROW.up; else z.min[ax] -= d * WHEEL_ZONE_GROW.up; }
+        else { z.min[ax] -= d * WHEEL_ZONE_GROW.around; z.max[ax] += d * WHEEL_ZONE_GROW.around; }
+      }
+      z.core = core; z.axle = axle; z.out = out;
+      return z;
+    });
   }
   function wheelAt(hubs, p) {
     for (const h of hubs) {
@@ -2514,7 +2565,91 @@ window.LiveryPaint3D = function (A) {
   }
   new ResizeObserver(() => { if (on) resize(true); }).observe(wrap);
 
-  const ringBox = wrap.querySelector('.v3rings'), ringLink = wrap.querySelector('.v3rlink'), ringRows = [...wrap.querySelectorAll('.v3rrow')];
+  const ringBox = wrap.querySelector('.v3rings'), ringLink = wrap.querySelector('.v3rlink');
+  const cmBox = wrap.querySelector('.v3cmap'), cmCanvas = wrap.querySelector('.v3cm'), cmColor = wrap.querySelector('.v3cmc'), pkBox = wrap.querySelector('.v3pkx'), pkName = pkBox.querySelector('.v3pkn'), pkLevel = pkBox.querySelector('.v3pkb');
+  const CM_X = 4.5, CM_Y = 3.4, CM_HW = 0.1, CM_REACH = 0.1, CM_FIND = 8, CM_SCAN = 5, CM_PAD = 0.3, CM_TALL = 1.25;
+  let cmMask = null, cmHover = -1, cmPick = -1;
+  function cmKey() { return (lightPartKey() || 'rings') + ':' + cmCanvas.width + 'x' + cmCanvas.height; }
+  function cmBuild() {
+    const w = cmCanvas.width, h = cmCanvas.height, room = garageSet.ceilingShape && garageSet.ceilingShape(lightPartKey() || 'rings'), shape = room && { f: (u, v, hw) => room.f(-v, u, hw), part: (u, v) => room.part(-v, u) };
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    if (shape) for (let y = -CM_SCAN; y <= CM_SCAN; y += 0.04) for (let x = -CM_SCAN; x <= CM_SCAN; x += 0.04) if (shape.f(x, y, CM_HW) <= 0) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    if (x1 < x0) { x0 = -CM_X; x1 = CM_X; y0 = -CM_Y; y1 = CM_Y; }
+    const px = Math.max((x1 - x0 + 2 * CM_PAD) / w, (y1 - y0 + 2 * CM_PAD) / h), ox = (x0 + x1) / 2 - w * px / 2, oy = (y0 + y1) / 2 - h * px / 2;
+    const cover = new Float32Array(w * h), part = new Int8Array(w * h).fill(-1);
+    if (shape) for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const x = ox + (i + 0.5) * px, y = oy + (j + 0.5) * px, d = shape.f(x, y, CM_HW), k = j * w + i;
+      if (d > CM_REACH) continue;
+      cover[k] = Math.max(0, Math.min(1, 0.5 - d / px));
+      part[k] = shape.part(x, y);
+    }
+    cmMask = { key: cmKey(), cover, part, w, h };
+  }
+  function cmPartAt(e) {
+    if (!cmMask) return -1;
+    const r = cmCanvas.getBoundingClientRect(), i = Math.floor((e.clientX - r.left) / r.width * cmMask.w), j = Math.floor((e.clientY - r.top) / r.height * cmMask.h);
+    const R = Math.round(CM_FIND * cmMask.w / r.width);
+    let best = -1, bd = 1e9;
+    for (let y = Math.max(0, j - R); y <= Math.min(cmMask.h - 1, j + R); y++) for (let x = Math.max(0, i - R); x <= Math.min(cmMask.w - 1, i + R); x++) {
+      const k = y * cmMask.w + x, dd = (x - i) ** 2 + (y - j) ** 2;
+      if (cmMask.cover[k] > 0.5 && dd < bd) { bd = dd; best = cmMask.part[k]; }
+    }
+    return bd <= R * R ? best : -1;
+  }
+  function drawCeilMap() {
+    const lp = lightParts();
+    cmBox.classList.toggle('hidden', !lp.names.length);
+    if (!lp.names.length || !cmBox.clientWidth) return;
+    const dpr = devicePixelRatio || 1, w = Math.round(cmBox.clientWidth * dpr), h = Math.round(w * CM_TALL);
+    if (cmCanvas.width !== w || cmCanvas.height !== h) { cmCanvas.width = w; cmCanvas.height = h; }
+    if (!cmMask || cmMask.key !== cmKey()) cmBuild();
+    const focus = cmPick >= 0 ? cmPick : cmHover;
+    const fills = lp.names.map((n, i) => {
+      const r = lp.linked ? { color: '#ffffff', level: 1 } : lp.list[i] || { color: '#ffffff', level: 1 }, c = new T.Color(r.color || '#ffffff');
+      const lit = (0.3 + 0.7 * Math.min(1, Math.max(0, r.level == null ? 1 : +r.level))) * (focus < 0 || i === focus ? 1 : 0.2);
+      return [c.r * 255 * lit, c.g * 255 * lit, c.b * 255 * lit, i === focus];
+    });
+    const ctx = cmCanvas.getContext('2d'), img = ctx.createImageData(w, h), d = img.data, { cover, part } = cmMask;
+    for (let k = 0; k < cover.length; k++) {
+      const p = part[k];
+      if (p < 0 || !fills[p]) continue;
+      const f = fills[p], a = cover[k], o = k * 4;
+      if (a <= 0) continue;
+      d[o] = f[0]; d[o + 1] = f[1]; d[o + 2] = f[2]; d[o + 3] = a * 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    cmCanvas.style.cursor = cmHover >= 0 ? 'pointer' : '';
+    cmCanvas.title = cmHover < 0 ? '' : lp.names[cmHover];
+  }
+  cmCanvas.addEventListener('pointermove', e => { const p = cmPartAt(e); if (p !== cmHover) { cmHover = p; drawCeilMap(); } });
+  cmCanvas.addEventListener('pointerleave', () => { if (cmHover >= 0) { cmHover = -1; drawCeilMap(); } });
+  cmCanvas.addEventListener('click', e => {
+    const p = cmPartAt(e);
+    if (p < 0) return;
+    if (lightParts().linked) { ringLink.checked = false; ringLink.dispatchEvent(new Event('change')); }
+    const lp = lightParts(), r = lp.list[p] || { color: '#ffffff', level: 1 }, box = cmBox.getBoundingClientRect();
+    cmColor.style.left = '0px'; cmColor.style.top = (e.clientY - box.top) + 'px';
+    cmColor.value = r.color || '#ffffff';
+    pkName.textContent = lp.names[p];
+    pkLevel.value = r.level == null ? 1 : r.level;
+    pkLevel.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+    cmPick = p;
+    cmColor.click();
+    const cpk = document.querySelector('.cpk');
+    if (cpk && !cpk.classList.contains('hidden')) { pkBox.classList.remove('hidden'); cpk.append(pkBox); }
+    drawCeilMap();
+  });
+  new MutationObserver(() => {
+    const cpk = document.querySelector('.cpk');
+    if (!cpk || !cpk.classList.contains('hidden') || cmPick < 0) return;
+    cmPick = -1;
+    pkBox.classList.add('hidden');
+    cmBox.after(pkBox);
+    drawCeilMap();
+  }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
+  cmColor.addEventListener('input', () => { if (cmPick >= 0) setRing(cmPick, { color: cmColor.value }); });
+  pkLevel.addEventListener('input', () => { if (cmPick >= 0) setRing(cmPick, { level: +pkLevel.value }); });
+  new ResizeObserver(() => drawCeilMap()).observe(cmBox);
   const wallSel = wrap.querySelector('.v3walls');
   const FLOOR_NAMES = { original: 'White tiles', 'gloss-white': 'Gloss white', 'gloss-black': 'Gloss black', concrete: 'Polished concrete', 'marble-white': 'White marble', 'marble-black': 'Black marble' };
   const WALL_NAMES = { original: 'White panels', 'paint-white': 'Painted white', 'paint-black': 'Painted black' };
@@ -2530,7 +2665,6 @@ window.LiveryPaint3D = function (A) {
     ceilSel.innerHTML = Object.entries(garageSet.ceilings || {}).map(([k, n]) => '<option value="' + k + '">' + n + '</option>').join('');
     ceilSel.parentElement.classList.toggle('hidden', !garageSet.ceilings);
     ringBox.classList.toggle('hidden', !garageSet.rings);
-    ringRows.forEach((row, i) => row.dataset.has = i < (garageSet.rings || 0) ? '1' : '');
     stageUI();
   }
   stripSel.addEventListener('change', () => setStageLights({ strips: stripSel.value }));
@@ -2621,13 +2755,7 @@ window.LiveryPaint3D = function (A) {
     ringLink.parentElement.classList.toggle('hidden', lp.names.length < 2);
     ringLink.parentElement.querySelector('.v3rlt').textContent = lp.key ? 'Same for all' : 'Same for all rings';
     lightColor.parentElement.classList.toggle('hidden', !garageSet.group || !!garageSet.studio || (!!garageSet.rings && !linked));
-    ringRows.forEach((row, i) => {
-      row.classList.toggle('hidden', linked || i >= lp.names.length);
-      row.querySelector('.v3rn').textContent = lp.names[i] || '';
-      const r = rings[i] || { color: '#ffffff', level: 1 }, cIn = row.querySelector('.v3rc'), bIn = row.querySelector('.v3rb');
-      if (cIn !== document.activeElement) cIn.value = r.color || '#ffffff';
-      bIn.value = r.level == null ? 1 : r.level;
-    });
+    drawCeilMap();
     for (const g of glowParts) g.visible = lightsOn();
   }
   let stageQ = false;
@@ -2670,11 +2798,6 @@ window.LiveryPaint3D = function (A) {
       setStageLights({ ringLink: false, rings: fresh ? [0, 1, 2, 3].map(() => ({ color: stageLights.color, level: 1 })) : was });
     }
   });
-  for (const row of ringRows) {
-    const cIn = row.querySelector('.v3rc'), bIn = row.querySelector('.v3rb'), i = +cIn.dataset.ring;
-    cIn.addEventListener('input', () => setRing(i, { color: cIn.value }));
-    bIn.addEventListener('input', () => setRing(i, { level: +bIn.value }));
-  }
   lightLevel.addEventListener('input', () => setStageLights({ level: +lightLevel.value }));
   nightBtn.addEventListener('click', () => setStageLights({ night: !stageLights.night }));
   const viewSel = wrap.querySelector('.v3view');
@@ -3588,7 +3711,8 @@ window.LiveryPaint3D = function (A) {
         body, glass, cut, layers: layers.filter(i => !meshes.some(m => m.userData.body && !m.userData.layer && m.userData.gltfMat === i)), bodyGlass: bodyGlassU.bodyGlassOn.value > 0.5,
         wheels: wheelHex || wheelFin ? wheelMats.filter(i => !body.includes(i)) : [], wheelColor: wheelHex ? [1, 3, 5].map(i => parseInt(wheelHex.slice(i, i + 2), 16) / 255) : null,
         wheelFinish: wheelFin ? { metal: wheelFin[0] / 255, rough: Math.max(0.04, wheelFin[1] / 255), coat: coatOf(wheelFin) } : null,
-        wheelMasks: wheelHex || wheelFin ? await wheelMaskPngs() : {}
+        wheelMasks: wheelHex || wheelFin ? await wheelMaskPngs() : {},
+        wheelFinishMasks: wheelFin ? await wheelMaskPngs('finMask') : {}
       };
       if (carCompressed && !(await picturesForBlender(loadedKey))) { A.toast('The car’s pictures couldn’t be prepared for Blender.'); return; }
       const r = await A.blenderRender({ car: loadedKey, livery, job });
@@ -4722,6 +4846,7 @@ window.LiveryPaint3D = function (A) {
     glass.roughness = Math.min(glass.roughness, 0.06); glass.metalness = 0; glass.normalMap = null;
     glass.blending = T.CustomBlending; glass.blendSrc = T.OneFactor; glass.blendDst = T.OneMinusSrcAlphaFactor;
     glass.userData.occ = false;
+    glass.defines = Object.assign({}, glass.defines, { CAR_GLASS: '' });
     glass.onBeforeCompile = sh => {
       sharpEnv(sh, 'vGlassW');
       ringSpecPatch(sh, 'vGlassW', '1.0');
@@ -4828,8 +4953,10 @@ window.LiveryPaint3D = function (A) {
     for (const m of body) { m.userData.body = true; m.material = bodyMat; }
     wheelMats = findWheels(root, body);
     {
-      const zones = meshes.filter(m => !m.userData.body && wheelMats.includes(m.userData.gltfMat)).map(m => new T.Box3().setFromObject(m)).filter(b => { const z = b.getSize(new T.Vector3()); return Math.max(z.x, z.y, z.z) < 1.2; });
+      const zones = tyreBoxes(meshes.filter(m => !m.userData.body && wheelMats.includes(m.userData.gltfMat))).filter(b => { const z = b.getSize(new T.Vector3()); return Math.max(z.x, z.y, z.z) < 1.2; });
+      root.userData.wheelZones = wheelZones(root, zones);
       for (const m of meshes) { if (m.userData.body) continue; const b = new T.Box3().setFromObject(m), c = b.getCenter(new T.Vector3()), z = b.getSize(new T.Vector3()); m.userData.wheelPart = wheelMats.includes(m.userData.gltfMat) || (Math.max(z.x, z.y, z.z) < 1.2 && zones.some(w => w.containsPoint(c))); if (m.userData.wheelPart && !wheelMats.includes(m.userData.gltfMat) && m.material && m.material.color && !m.userData.discLift) { m.userData.discLift = true; m.material = m.material.clone(); m.material.color.multiplyScalar(DISC_LIFT); if (m.userData.orig) m.userData.orig = m.material; } }
+      for (const m of meshes) if (m.userData.wheelPart && m.userData.glass) m.visible = false;
     }
     wheelHex = undefined; wheelFinKey = null;
     syncWheel();
@@ -5279,7 +5406,6 @@ window.LiveryPaint3D = function (A) {
     });
   }
 
-  function shineFromRed(sh) { sh.fragmentShader = sh.fragmentShader.replace('texelMetalness.b', 'texelMetalness.r'); }
   function blankShine(tex) {
     const img = tex && tex.image;
     if (!img || !img.width) return false;
@@ -5319,7 +5445,7 @@ window.LiveryPaint3D = function (A) {
     if (!shines) return;
     for (const [m, k] of uses) {
       m.roughnessMap = loaded.get(k); m.metalnessMap = loaded.get(k); m.roughness = 1; m.metalness = 1;
-      m.onBeforeCompile = shineFromRed; m.customProgramCacheKey = () => 'shineR';
+      m.defines = { ...(m.defines || {}), SHINE_RED: '' };
       m.needsUpdate = true;
     }
   }
