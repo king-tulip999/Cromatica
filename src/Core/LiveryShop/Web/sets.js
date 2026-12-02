@@ -527,9 +527,7 @@ window.LiverySets = function (T, renderer, changed) {
     hextiles: { name: 'Hex tiles', parts: ['Center', 'Inner ring', 'Middle ring', 'Outer ring'], f: (x, y, hw) => { const c = 1.1, [lx, ly, cx, cy] = pCell(x / c, y / c); return Math.hypot(cx, cy) * c > 2.9 ? 0.3 : (pHex(lx, ly) - 0.5) * c + hw * 0.8; }, part: (x, y) => { const [, , cx, cy] = pCell(x / 1.1, y / 1.1); return Math.min(3, pRing(cx, cy)); } }
   };
   const PANEL_PARTS = 7;
-  const panelCache = {};
-  function panelData(id) {
-    if (panelCache[id]) return panelCache[id];
+  function panelRaster(id) {
     const f = PANELS[id].f, part = PANELS[id].part, np = PANELS[id].parts.length, n = PANEL_RES, px = 2 * PANEL_HALF / n, B = PANEL_BLOCK, nb = n / B, bs = B * px, reach = bs * 0.75 + px;
     const rg = new Uint8Array(n * n * 2), area = new Float32Array(nb * nb * np);
     for (let bj = 0; bj < nb; bj++) for (let bi = 0; bi < nb; bi++) {
@@ -545,8 +543,6 @@ window.LiverySets = function (T, renderer, changed) {
         }
       }
     }
-    const tex = new T.DataTexture(rg, n, n, T.RGFormat, T.UnsignedByteType);
-    tex.generateMipmaps = false; tex.minFilter = T.LinearFilter; tex.magFilter = T.LinearFilter; tex.needsUpdate = true;
     const blocks = [];
     let ex = 1e-3, ez = 1e-3, total = 0;
     for (let bj = 0; bj < nb; bj++) for (let bi = 0; bi < nb; bi++) {
@@ -585,7 +581,57 @@ window.LiverySets = function (T, renderer, changed) {
         return { x: (x0 + x1) / 2, z: (z0 + z1) / 2, w: w2, h: h2, parts: sumParts(bin).map(v => v / (w2 * h2)) };
       }));
     });
-    return (panelCache[id] = { tex, pts, spots, rects, np, area: total });
+    return { rg, pts, spots, rects, np, area: total };
+  }
+  const panelCache = new Map(), panelJobs = new Map();
+  let panelWorker = null, panelWorkerFailed = false;
+  function panelFromRaster(r) {
+    const tex = new T.DataTexture(r.rg, PANEL_RES, PANEL_RES, T.RGFormat, T.UnsignedByteType);
+    tex.generateMipmaps = false; tex.minFilter = T.LinearFilter; tex.magFilter = T.LinearFilter; tex.needsUpdate = true;
+    return { tex, pts: r.pts, spots: r.spots, rects: r.rects, np: r.np, area: r.area };
+  }
+  function panelWorkerSource() {
+    const shapes = Object.entries(PANELS).filter(([, p]) => p.f).map(([k, p]) => k + ':{parts:{length:' + p.parts.length + '},f:' + p.f + ',part:' + p.part + '}');
+    return ['const PANEL_HALF=' + PANEL_HALF + ',PANEL_RES=' + PANEL_RES + ',PANEL_BLOCK=' + PANEL_BLOCK + ',PANEL_HW=' + PANEL_HW + ';',
+      'const pSat=' + pSat + ';', 'const pBox=' + pBox + ';', 'const pSeg=' + pSeg + ';', 'const pHex=' + pHex + ';', 'const pCell=' + pCell + ';', 'const pRing=' + pRing + ';', 'const pNear=' + pNear + ';',
+      'const PANELS={' + shapes.join(',') + '};', panelRaster.toString(),
+      'onmessage=e=>{const r=panelRaster(e.data);postMessage({id:e.data,r},[r.rg.buffer]);};'].join(';\n');
+  }
+  function panelReady(id) { return id === 'rings' || !PANELS[id] || !PANELS[id].f || panelCache.has(id); }
+  function panelData(id) {
+    if (!panelCache.has(id)) panelCache.set(id, panelFromRaster(panelRaster(id)));
+    const p = panelCache.get(id);
+    panelCache.delete(id); panelCache.set(id, p);
+    return p;
+  }
+  function panelTrim(keep) {
+    while (panelCache.size > 2) {
+      const [k, p] = panelCache.entries().next().value;
+      if (k === keep) { panelCache.delete(k); panelCache.set(k, p); continue; }
+      p.tex.dispose(); panelCache.delete(k);
+    }
+  }
+  function panelDone(id, r) {
+    if (!panelJobs.has(id)) return;
+    panelCache.set(id, panelFromRaster(r));
+    const list = panelJobs.get(id);
+    panelJobs.delete(id);
+    for (const f of list) f();
+  }
+  function panelSoon(id, done) {
+    if (panelReady(id)) { done(); return; }
+    if (panelJobs.has(id)) { panelJobs.get(id).push(done); return; }
+    panelJobs.set(id, [done]);
+    if (!panelWorker && !panelWorkerFailed && window.Worker) {
+      try {
+        const url = URL.createObjectURL(new Blob([panelWorkerSource()], { type: 'text/javascript' }));
+        panelWorker = new Worker(url);
+        panelWorker.onmessage = e => panelDone(e.data.id, e.data.r);
+        panelWorker.onerror = () => { panelWorkerFailed = true; panelWorker.terminate(); panelWorker = null; for (const k of [...panelJobs.keys()]) setTimeout(() => panelDone(k, panelRaster(k)), 0); };
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      } catch (e) { panelWorkerFailed = true; panelWorker = null; }
+    }
+    if (panelWorker) panelWorker.postMessage(id); else setTimeout(() => panelDone(id, panelRaster(id)), 0);
   }
   function studio() {
     if (T.RectAreaLightUniformsLib && !ltcReady) { T.RectAreaLightUniformsLib.init(); ltcReady = true; }
@@ -795,9 +841,9 @@ window.LiverySets = function (T, renderer, changed) {
     let panelId = 'rings';
     function usePanel(id) {
       if (id === panelId) return;
-      if (panel) { panel.tex.dispose(); delete panelCache[panelId]; }
       panelId = id; bakedFor = '';
       panel = id === 'rings' ? null : panelData(id);
+      panelTrim(id);
       for (const m of ringMeshes) m.visible = !panel;
       panelMesh.visible = !!panel;
       floorRingU.rgN.value = panel ? 0 : STUDIO_RINGS.length;
@@ -872,7 +918,7 @@ window.LiverySets = function (T, renderer, changed) {
     }
     return Promise.resolve({
       group: g, light: null, view: { yaw: 2.44, pitch: 0.08 }, reflect: 0, floorRough: 0, bloom: [0, 0], sink: 0, sealed: true, lift: 0, night: false,
-      setLights, fitCar, dispose, occluders: [], carLights, beams: false, fog: null, floor: null, floorIds: [], wallIds: [], tone: null,
+      setLights, ceilingSoon: (id, done) => panelSoon(PANELS[id] ? id : 'rings', done), fitCar, dispose, occluders: [], carLights, beams: false, fog: null, floor: null, floorIds: [], wallIds: [], tone: null,
       carDiffuse: 1, carInside: STUDIO.inside, carSpec: CAR_SPEC, carSharp: CAR_SHARP, glassSpec: GLASS_SPEC, rings: ringGeo.length, ringSpec, ceilings: Object.fromEntries(Object.entries(PANELS).map(([k, p]) => [k, p.name])), ceilingParts: partNames, ringSpecK: RING_SPEC_K, ringSpecGain: RING_SPEC_GAIN,
       mirrors: [], reflectors: [], panels: null, filmic: true, blender: null, studio: true,
       room: { r: 40, y1: 30, yaw: 0, home: false }, exposure: [STUDIO.exposure], vignette: STUDIO.vignette,

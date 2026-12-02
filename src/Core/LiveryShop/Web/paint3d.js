@@ -422,9 +422,13 @@ window.LiveryPaint3D = function (A) {
   const LIGHT_DEFAULTS = { color: '#ffffff', level: 1, night: false, strips: 'all', ringLink: true, rings: RING_DEFAULTS(), v: 3 };
   let stageLights = loadLights('showroom', LIGHT_DEFAULTS);
   let carParts = [], carPartsStale = false, glowParts = [], glowPreview = null;
-  function stageLevel() { return stageLights.level * (stageLights.night ? 0.3 : 1); }
+  function nightAmount() { return lightView ? lightView.nightK : stageLights.night ? 1 : 0; }
+  function stageLevel() { return stageLights.level * (1 - 0.7 * nightAmount()) * (lightView ? lightView.dim : 1); }
   const NIGHT_TINT = new T.Color(0.8, 0.88, 1);
-  function stageColor() { const c = new T.Color(garageSet.studio ? '#ffffff' : stageLights.color); return stageLights.night ? c.multiply(NIGHT_TINT) : c; }
+  const NIGHT_MIX = new T.Color();
+  let lightView = null;
+  function nightTint() { return NIGHT_MIX.setRGB(1, 1, 1).lerp(NIGHT_TINT, nightAmount()); }
+  function stageColor() { return new T.Color(garageSet.studio ? '#ffffff' : stageLights.color).multiply(nightTint()); }
   const RING_NAMES = ['Inner ring', 'Second ring', 'Third ring', 'Outer ring'];
   function lightPartKey() {
     const k = stageLights.ceiling;
@@ -442,7 +446,7 @@ window.LiveryPaint3D = function (A) {
     const list = lp.list;
     return lp.names.map((n, i) => {
       const r = list[i] || { color: '#ffffff', level: 1 }, c = new T.Color(r.color || '#ffffff');
-      if (stageLights.night) c.multiply(NIGHT_TINT);
+      c.multiply(nightTint());
       return { color: '#' + c.getHexString(), level: stageLevel() * Math.max(0, +r.level || 0) };
     });
   }
@@ -508,7 +512,67 @@ window.LiveryPaint3D = function (A) {
         .split('reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );').join('reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );\nif ( envBoxOn > 0.5 ) reflectVec = envBoxDir( ' + pos + ', reflectVec );'));
   };
   const envTintU = { value: new T.Vector3(1, 1, 1) }, envLit = { room: false, from: new T.Color(), to: new T.Color(), k: 1 };
+  // Ceiling lights switch like real studio lights: a new shape makes the old ceiling light dim out, the shape swaps
+  // while it's dark and the new one glows up; Night ramps the brightness and tint instead of jumping. Only the
+  // ceiling light's level moves (lightView, read by stageLevel / stageColor / stageRings), so the backdrop stays lit.
+  // A shape the page hasn't drawn yet is made off the main thread while the old light dims.
+  const DIM_DOWN = 250, DIM_UP = 350, NIGHT_RAMP = 450;
+  let shownLights = null;
+  const lightAnim = { phase: '', at: 0, ready: false, ask: 0, nightAt: 0, nightFrom: 0, nightTo: 0, nightK: 0, q: false };
+  const easeLight = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+  function lightAnimTick() {
+    lightAnim.q = false;
+    const now = performance.now();
+    let dim = 1;
+    if (lightAnim.phase === 'down') {
+      dim = 1 - easeLight((now - lightAnim.at) / DIM_DOWN);
+      if (dim <= 0 && lightAnim.ready) { lightAnim.phase = 'up'; lightAnim.at = now; dim = 0; }
+    } else if (lightAnim.phase === 'up') {
+      dim = easeLight((now - lightAnim.at) / DIM_UP);
+      if (dim >= 1) lightAnim.phase = '';
+    }
+    if (lightAnim.nightAt) {
+      const k = easeLight((now - lightAnim.nightAt) / NIGHT_RAMP);
+      lightAnim.nightK = lightAnim.nightFrom + (lightAnim.nightTo - lightAnim.nightFrom) * k;
+      if (k >= 1) lightAnim.nightAt = 0;
+    }
+    if (!lightAnim.phase && !lightAnim.nightAt) { lightView = null; applyStageLightsNow(); return; }
+    lightView = { dim, nightK: lightAnim.nightK };
+    if (lightAnim.phase === 'down' && shownLights) {
+      const keep = stageLights;
+      stageLights = shownLights;
+      try { applyStageLightsNow(true); } finally { stageLights = keep; }
+    } else applyStageLightsNow();
+    lightAnim.q = true;
+    requestAnimationFrame(lightAnimTick);
+  }
+  function lightAnimKick() { if (!lightAnim.q) { lightAnim.q = true; requestAnimationFrame(lightAnimTick); } }
+  let nightWas = null, litGroup = null;
   function applyStageLights() {
+    const panelNow = garageSet.studio ? stageLights.ceiling || 'rings' : '', nightNow = !!stageLights.night, same = !!garageSet.group && garageSet.group === litGroup;
+    const shapeChange = same && !!panelWas && !!panelNow && panelNow !== panelWas, nightChange = same && nightWas !== null && nightNow !== nightWas;
+    const animate = on && !!W && !!model && !shooting && !bench;
+    if (!animate) { lightAnim.phase = ''; lightAnim.nightAt = 0; lightView = null; applyStageLightsNow(); return; }
+    if (nightChange) {
+      lightAnim.nightFrom = lightView ? lightView.nightK : nightWas ? 1 : 0;
+      lightAnim.nightTo = nightNow ? 1 : 0; lightAnim.nightK = lightAnim.nightFrom; lightAnim.nightAt = performance.now();
+      nightWas = nightNow;
+    }
+    if (shapeChange && lightAnim.phase !== 'down') {
+      const dim = lightView ? lightView.dim : 1;
+      lightAnim.phase = 'down'; lightAnim.at = performance.now() - (1 - dim) * DIM_DOWN;
+    }
+    if (lightAnim.phase === 'down' && garageSet.built && garageSet.built.ceilingSoon) {
+      const ask = ++lightAnim.ask;
+      lightAnim.ready = false;
+      garageSet.built.ceilingSoon(panelNow, () => { if (ask === lightAnim.ask) { lightAnim.ready = true; lightAnimKick(); } });
+    } else lightAnim.ready = true;
+    if (lightAnim.phase || lightAnim.nightAt) { if (!lightView) lightView = { dim: 1, nightK: lightAnim.nightAt ? lightAnim.nightFrom : nightNow ? 1 : 0 }; lightAnimKick(); return; }
+    applyStageLightsNow();
+  }
+  function applyStageLightsNow(old) {
+    if (!old) { nightWas = !!stageLights.night; shownLights = stageLights; }
+    litGroup = garageSet.group;
     envTintSync();
     syncGlow();
     const panelNow = garageSet.studio ? stageLights.ceiling || 'rings' : '';

@@ -5,7 +5,7 @@
   <PropertyGroup>
     <TecnicaVersion>5.0.03</TecnicaVersion>
     <VelocitaVersion>5.0.06</VelocitaVersion>
-    <GraphicaVersion>5.0.02</GraphicaVersion>
+    <GraphicaVersion>5.0.03</GraphicaVersion>
   </PropertyGroup>
 
   <PropertyGroup>
